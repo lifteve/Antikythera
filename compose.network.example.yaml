@@ -1,0 +1,7 @@
+# Optional: use only if Docker's default address pools are exhausted.
+# Choose a subnet that does not overlap Docker, VPN, or LAN networks.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: "${ANT_DEV_DOCKER_SUBNET:-10.230.55.0/29}"

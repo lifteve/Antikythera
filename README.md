@@ -4,6 +4,10 @@
 
 **未監査のMVPです。機密情報や本番環境では使用しないでください。**
 
+## ローカル導入
+
+[SQLite + S3互換ストレージのセットアップ](docs/local-development.md)で、Composeの非公開バケットを自動作成し、2クライアントで添付を試せます。外部のR2アカウントは不要です。
+
 ## デモ
 
 Rust（Edition 2024対応）、Cコンパイラが必要です。2つのターミナルを開いてください。
@@ -84,8 +88,8 @@ SSEは `type: "attachment"` の通知だけを配信します。登録時には�
 `https://<account-id>.r2.cloudflarestorage.com` を指定します。
 ローカルS3互換実装で検証するときのみ、ループバック上のHTTPを許可します。
 HEADの存在・サイズ・MD5 ETag・SHA-256メタデータと単一PUTの `Content-MD5`、
-`If-None-Match: *` に対応するバックエンドが必要です。本PRでは署名を検証する
-ローカルのS3互換テストフィクスチャで確認しており、実際のR2バケットには未接続です。
+`If-None-Match: *` に対応するバックエンドが必要です。ローカルのRustFS 1.0.7と署名を検証する
+S3互換フィクスチャで動作を確認しており、実際のR2バケットには未接続です。
 
 チャンク転送はHTTPSでは標準でHTTP/2をネゴシエーションします（HTTP/1.1も可）。
 任意ビルド `RUSTFLAGS="--cfg reqwest_unstable" cargo build --locked --features object-http3`

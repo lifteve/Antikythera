@@ -127,7 +127,7 @@ def main():
         root=Path(temp)
         db=root/"attachments.sqlite"
         env = dict(os.environ, ANT_S3_ENDPOINT=f"http://127.0.0.1:{fixture.server_port}", ANT_S3_BUCKET="fixture",
-                   ANT_S3_ACCESS_KEY_ID=ACCESS, ANT_S3_SECRET_ACCESS_KEY=SECRET)
+                   ANT_S3_ACCESS_KEY_ID=ACCESS, ANT_S3_SECRET_ACCESS_KEY=SECRET, ANT_S3_REGION="auto")
         relay=subprocess.Popen([BIN,"serve","--bind",addr,"--db",str(db)],env=env,stderr=subprocess.DEVNULL)
         try:
             for _ in range(50):

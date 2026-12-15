@@ -5,3 +5,5 @@
 *.profile.json
 *.invite
 *.upload-state.json
+/.env
+/.antikythera-local/
