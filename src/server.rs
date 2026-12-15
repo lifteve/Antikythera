@@ -1,3 +1,6 @@
+#[path = "file_api.rs"]
+mod file;
+
 use crate::protocol::*;
 use anyhow::Context;
 use axum::{
@@ -11,7 +14,7 @@ use axum::{
     routing::{get, post},
 };
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     convert::Infallible,
@@ -33,6 +36,7 @@ struct Store {
     db: Mutex<Connection>,
     auth: Mutex<AuthCache>,
     updates: broadcast::Sender<()>,
+    objects: Option<crate::objects::Store>,
 }
 #[derive(Default)]
 struct AuthCache {
@@ -84,11 +88,13 @@ pub async fn run(bind: SocketAddr, db: &Path) -> anyhow::Result<()> {
       CREATE INDEX IF NOT EXISTS room_feed ON messages(room,cursor);
     ",
     )?;
+    file::migrate(&db)?;
     let (updates, _) = broadcast::channel(128);
     let app = App(Arc::new(Store {
         db: Mutex::new(db),
         auth: Mutex::new(AuthCache::default()),
         updates,
+        objects: crate::objects::Store::from_env()?,
     }));
     let router = Router::new()
         .route("/health", get(|| async { "ok" }))
@@ -97,6 +103,7 @@ pub async fn run(bind: SocketAddr, db: &Path) -> anyhow::Result<()> {
         .route("/v1/roster", get(roster))
         .route("/v1/messages", post(send_message))
         .route("/v1/events", get(feed))
+        .merge(file::routes())
         .layer(DefaultBodyLimit::max(192 * 1024))
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(bind)
@@ -212,7 +219,7 @@ fn members(db: &Connection, room: &str) -> Web<Vec<Member>> {
 async fn roster(State(app): State<App>, headers: HeaderMap) -> Web<Json<Vec<Member>>> {
     let g = auth(&app, &headers)?;
     let db = app.0.db.lock().map_err(db_err)?;
-    Ok(Json(members(&db, &g.room)?))
+    Ok(Json(file::current_members(&db, &g)?))
 }
 async fn send_message(
     State(app): State<App>,
@@ -225,7 +232,7 @@ async fn send_message(
     }
     let cursor = {
         let db = app.0.db.lock().map_err(db_err)?;
-        let roster = members(&db, &g.room)?;
+        let roster = file::current_members(&db, &g)?;
         let sender = roster
             .iter()
             .find(|m| m.id == g.member)
@@ -275,21 +282,56 @@ async fn send_message(
     let _ = app.0.updates.send(());
     Ok(Json(Posted { cursor }))
 }
-fn read_batch(app: &App, room: &str, after: i64) -> Web<Vec<Entry>> {
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum WireEvent {
+    Text(Entry),
+    Attachment(crate::attachment::Notice),
+}
+impl WireEvent {
+    fn cursor(&self) -> i64 {
+        match self {
+            Self::Text(e) => e.cursor,
+            Self::Attachment(e) => e.cursor,
+        }
+    }
+    fn event_type(&self) -> &'static str {
+        match self {
+            Self::Text(_) => "message",
+            Self::Attachment(_) => "attachment",
+        }
+    }
+}
+fn read_batch(app: &App, grant: &Grant, after: i64) -> Web<(i64, Vec<WireEvent>)> {
     let db = app.0.db.lock().map_err(db_err)?;
+    file::current_epoch_if_allowed(&db, grant)?;
     let mut stmt=db.prepare("SELECT cursor,entry FROM messages WHERE room=?1 AND cursor>?2 ORDER BY cursor LIMIT 50").map_err(db_err)?;
     let rows = stmt
-        .query_map(params![room, after], |r| {
+        .query_map(params![grant.room, after], |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
         })
         .map_err(db_err)?;
-    rows.map(|row| {
-        let (cursor, s) = row.map_err(db_err)?;
-        let mut entry: Entry = serde_json::from_str(&s).map_err(db_err)?;
-        entry.cursor = cursor;
-        Ok(entry)
-    })
-    .collect()
+    let mut cursor = after;
+    let mut results = Vec::new();
+    for row in rows {
+        let (id, s) = row.map_err(db_err)?;
+        cursor = id;
+        match serde_json::from_str::<WireEvent>(&s).map_err(db_err)? {
+            WireEvent::Text(mut e) => {
+                if e.message.boxes.contains_key(&grant.member) {
+                    e.cursor = id;
+                    results.push(WireEvent::Text(e));
+                }
+            }
+            WireEvent::Attachment(mut e) => {
+                if file::epoch_member(&db, grant, e.epoch)? {
+                    e.cursor = id;
+                    results.push(WireEvent::Attachment(e));
+                }
+            }
+        }
+    }
+    Ok((cursor, results))
 }
 #[derive(Deserialize)]
 struct Feed {
@@ -312,21 +354,25 @@ async fn feed(
     if cursor < 0 {
         return Err(Error(StatusCode::BAD_REQUEST, "invalid cursor"));
     }
+    {
+        let db = app.0.db.lock().map_err(db_err)?;
+        file::current_epoch_if_allowed(&db, &g)?;
+    }
     let mut updates = app.0.updates.subscribe();
     let stream = async_stream::stream! {
         while Instant::now()<g.expires {
-            match read_batch(&app,&g.room,cursor) {
-                Ok(rows) if !rows.is_empty() => {
+            match read_batch(&app,&g,cursor) {
+                Ok((end,rows)) if end>cursor => {
+                    cursor=end;
                     for entry in rows {
-                        cursor=entry.cursor;
-                        match Event::default().event("message").id(cursor.to_string()).json_data(&entry) {
+                        match Event::default().event(entry.event_type()).id(entry.cursor().to_string()).json_data(&entry) {
                             Ok(event)=>yield Ok::<Event,Infallible>(event),
                             Err(_)=>{yield Ok(Event::default().event("error").data("encode error"));return;}
                         }
                     }
                 }
                 Ok(_)=>{ let _=tokio::time::timeout(Duration::from_secs(5),updates.recv()).await; }
-                Err(_)=>{yield Ok(Event::default().event("error").data("persistence error"));return;}
+                Err(e)=>{yield Ok(Event::default().event("error").data(e.1));return;}
             }
         }
     };
