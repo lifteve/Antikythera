@@ -1,0 +1,26 @@
+[package]
+name = "antikythera"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+async-stream = "0.3"
+axum = "0.8"
+chacha20poly1305 = "0.10"
+clap = { version = "4", features = ["derive"] }
+curve25519-dalek = "4"
+ed25519-dalek = "2"
+eventsource-stream = "0.2"
+futures-util = "0.3"
+hex = "0.4"
+hkdf = "0.12"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+rusqlite = { version = "0.34", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["full"] }
+x25519-dalek = { version = "2", features = ["static_secrets"] }

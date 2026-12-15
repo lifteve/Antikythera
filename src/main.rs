@@ -1,0 +1,315 @@
+mod protocol;
+mod server;
+
+use anyhow::{Context, Result, bail, ensure};
+use clap::{Parser, Subcommand};
+use eventsource_stream::Eventsource;
+use futures_util::StreamExt;
+use protocol::*;
+use reqwest::{Client, Response, Url, redirect::Policy};
+use serde::de::DeserializeOwned;
+use std::{
+    fs::{self, OpenOptions},
+    io::{Read, Write},
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+#[derive(Parser)]
+#[command(about = "Antikythera encrypted rooms: relay server and headless CLI")]
+struct Cli {
+    /// Relay base URL. Use HTTPS except for a loopback development server.
+    #[arg(long, global = true, default_value = "http://127.0.0.1:7878")]
+    relay: String,
+    #[command(subcommand)]
+    action: Action,
+}
+#[derive(Subcommand)]
+enum Action {
+    /// Run the SQLite/SSE relay.
+    Serve {
+        #[arg(long, default_value = "127.0.0.1:7878")]
+        bind: SocketAddr,
+        #[arg(long, default_value = "antikythera.sqlite")]
+        db: PathBuf,
+    },
+    /// Generate a new room's secret invitation file (share privately).
+    Invite {
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Make an identity from an invitation and register it on the relay.
+    Join {
+        #[arg(long)]
+        invite: PathBuf,
+        #[arg(long)]
+        profile: PathBuf,
+        #[arg(long)]
+        name: String,
+    },
+    /// Encrypt the UTF-8 message on stdin and send it to current room members.
+    Send {
+        #[arg(long)]
+        profile: PathBuf,
+    },
+    /// Receive decrypted NDJSON, resuming from the last event after reconnect.
+    Listen {
+        #[arg(long)]
+        profile: PathBuf,
+        #[arg(long, default_value_t = 0)]
+        after: i64,
+        /// Stop after this many messages addressed to this profile.
+        #[arg(long)]
+        limit: Option<usize>,
+    },
+    /// List verified members and key fingerprints.
+    Members {
+        #[arg(long)]
+        profile: PathBuf,
+    },
+}
+
+struct Relay {
+    base: Url,
+    http: Client,
+}
+impl Relay {
+    fn new(base: &str) -> Result<Self> {
+        let base = Url::parse(base)?;
+        let loopback = matches!(base.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+        ensure!(
+            base.scheme() == "https" || (base.scheme() == "http" && loopback),
+            "use https except on loopback"
+        );
+        ensure!(
+            base.username().is_empty()
+                && base.password().is_none()
+                && base.query().is_none()
+                && base.fragment().is_none()
+                && base.path() == "/",
+            "relay must be a base URL with no credentials, path, query, or fragment"
+        );
+        Ok(Self {
+            base,
+            http: Client::builder()
+                .connect_timeout(Duration::from_secs(8))
+                .read_timeout(Duration::from_secs(40))
+                .redirect(Policy::none())
+                .build()?,
+        })
+    }
+    fn endpoint(&self, p: &str) -> Result<Url> {
+        Ok(self.base.join(p)?)
+    }
+    async fn session(&self, profile: &Profile) -> Result<Session> {
+        let nonce: Nonce = decode(
+            self.http
+                .post(self.endpoint("/v1/challenge")?)
+                .timeout(Duration::from_secs(15))
+                .send()
+                .await?,
+        )
+        .await?;
+        let nonce = nonce.nonce;
+        let _: [u8; 32] = bytes(&nonce)?;
+        let req = Auth {
+            room: profile.room()?,
+            member: profile.member()?,
+            sig: profile.sign_auth(&nonce)?,
+            nonce,
+        };
+        decode(
+            self.http
+                .post(self.endpoint("/v1/session")?)
+                .timeout(Duration::from_secs(15))
+                .json(&req)
+                .send()
+                .await?,
+        )
+        .await
+    }
+    async fn members(&self, p: &Profile, s: &Session) -> Result<Vec<Member>> {
+        let roster: Vec<Member> = decode(
+            self.http
+                .get(self.endpoint("/v1/roster")?)
+                .timeout(Duration::from_secs(15))
+                .bearer_auth(&s.token)
+                .send()
+                .await?,
+        )
+        .await?;
+        let room = p.room()?;
+        for member in &roster {
+            member.verify(&room)?;
+        }
+        Ok(roster)
+    }
+}
+async fn decode<T: DeserializeOwned>(response: Response) -> Result<T> {
+    Ok(response.error_for_status()?.json().await?)
+}
+fn write_secret(path: &Path, data: &[u8]) -> Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(data)?;
+    file.sync_all()?;
+    Ok(())
+}
+fn profile(path: &Path) -> Result<Profile> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        ensure!(
+            fs::metadata(path)?.permissions().mode() & 0o077 == 0,
+            "profile file must not be accessible to group or other users (chmod 600)"
+        );
+    }
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+fn print_json(data: &impl serde::Serialize) -> Result<()> {
+    let mut w = std::io::stdout().lock();
+    serde_json::to_writer(&mut w, data)?;
+    writeln!(w)?;
+    w.flush()?;
+    Ok(())
+}
+async fn stream(relay: &Relay, p: &Profile, mut cursor: i64, limit: Option<usize>) -> Result<()> {
+    ensure!(cursor >= 0, "cursor must be nonnegative");
+    if limit == Some(0) {
+        return Ok(());
+    }
+    let mut count = 0;
+    let room = p.room()?;
+    let mut session = relay.session(p).await?;
+    let mut retry = Duration::from_secs(1);
+    loop {
+        let response = relay
+            .http
+            .get(relay.endpoint("/v1/events")?)
+            .bearer_auth(&session.token)
+            .header("last-event-id", cursor.to_string())
+            .send()
+            .await;
+        match response {
+            Ok(resp) if resp.status() == reqwest::StatusCode::UNAUTHORIZED => {
+                session = relay.session(p).await?;
+            }
+            Ok(resp) if resp.status().is_success() => {
+                eprintln!("listening on {room} after {cursor}");
+                let mut events = resp.bytes_stream().eventsource();
+                loop {
+                    match events.next().await {
+                        Some(Ok(e)) if e.event == "message" => {
+                            let entry: Entry = serde_json::from_str(&e.data)?;
+                            ensure!(entry.cursor.to_string() == e.id, "SSE cursor mismatch");
+                            if entry.cursor <= cursor {
+                                continue;
+                            }
+                            if let Some(plaintext) = entry.message.decrypt(p, &entry.sender)? {
+                                print_json(
+                                    &serde_json::json!({"cursor":entry.cursor,"room":room,"message_id":entry.message.id,"sender":entry.sender.id,"name":entry.sender.label,"text":plaintext}),
+                                )?;
+                                count += 1;
+                                if limit.is_some_and(|n| count >= n) {
+                                    return Ok(());
+                                }
+                            }
+                            cursor = entry.cursor;
+                            retry = Duration::from_secs(1);
+                        }
+                        Some(Ok(e)) if e.event == "error" => bail!("relay SSE error: {}", e.data),
+                        Some(Ok(_)) => {}
+                        _ => break,
+                    }
+                }
+            }
+            Ok(resp) if resp.status().is_client_error() => {
+                resp.error_for_status()?;
+                unreachable!();
+            }
+            _ => {}
+        }
+        tokio::time::sleep(retry).await;
+        retry = (retry * 2).min(Duration::from_secs(15));
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.action {
+        Action::Serve { bind, db } => server::run(bind, &db).await,
+        Action::Invite { output } => write_secret(&output, new_invite().as_bytes()),
+        Action::Join {
+            invite,
+            profile: dest,
+            name,
+        } => {
+            ensure!(!dest.exists(), "profile already exists");
+            let p = Profile::new(fs::read_to_string(invite)?.trim().to_string(), name)?;
+            // Save first: if the network fails, the generated identity stays recoverable.
+            write_secret(&dest, &serde_json::to_vec(&p)?)?;
+            Relay::new(&cli.relay)?.session(&p).await.with_context(|| {
+                format!(
+                    "relay registration failed; retry with 'members --profile {}' when available",
+                    dest.display()
+                )
+            })?;
+            print_json(&serde_json::json!({"room":p.room()?,"member":p.id()?}))
+        }
+        Action::Send { profile: path } => {
+            let p = profile(&path)?;
+            let mut data = Vec::new();
+            std::io::stdin()
+                .take((MAX_TEXT + 1) as u64)
+                .read_to_end(&mut data)?;
+            std::str::from_utf8(&data).context("message must be UTF-8")?;
+            let relay = Relay::new(&cli.relay)?;
+            let ses = relay.session(&p).await?;
+            for attempt in 0..3 {
+                let roster = relay.members(&p, &ses).await?;
+                let msg = Message::encrypt(&p, &roster, &data)?;
+                let resp = relay
+                    .http
+                    .post(relay.endpoint("/v1/messages")?)
+                    .timeout(Duration::from_secs(15))
+                    .bearer_auth(&ses.token)
+                    .json(&msg)
+                    .send()
+                    .await?;
+                if resp.status() == reqwest::StatusCode::CONFLICT && attempt < 2 {
+                    continue;
+                }
+                let posted: Posted = decode(resp).await?;
+                return print_json(
+                    &serde_json::json!({"cursor":posted.cursor,"message_id":msg.id}),
+                );
+            }
+            unreachable!()
+        }
+        Action::Listen {
+            profile: path,
+            after,
+            limit,
+        } => stream(&Relay::new(&cli.relay)?, &profile(&path)?, after, limit).await,
+        Action::Members { profile: path } => {
+            let p = profile(&path)?;
+            let relay = Relay::new(&cli.relay)?;
+            let s = relay.session(&p).await?;
+            let members: Vec<_> = relay
+                .members(&p, &s)
+                .await?
+                .iter()
+                .map(|m| serde_json::json!({"id":m.id,"name":m.label}))
+                .collect();
+            print_json(&members)
+        }
+    }
+}

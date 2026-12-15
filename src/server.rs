@@ -1,0 +1,340 @@
+use crate::protocol::*;
+use anyhow::Context;
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Query, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{
+        IntoResponse, Response, Sse,
+        sse::{Event, KeepAlive},
+    },
+    routing::{get, post},
+};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
+use std::{
+    collections::HashMap,
+    convert::Infallible,
+    net::SocketAddr,
+    path::Path,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use tokio::sync::broadcast;
+
+const NONCE_TTL: Duration = Duration::from_secs(60);
+const SESSION_TTL: Duration = Duration::from_secs(24 * 3600);
+const MAX_AUTH: usize = 4096;
+type Web<T> = Result<T, Error>;
+
+#[derive(Clone)]
+struct App(Arc<Store>);
+struct Store {
+    db: Mutex<Connection>,
+    auth: Mutex<AuthCache>,
+    updates: broadcast::Sender<()>,
+}
+#[derive(Default)]
+struct AuthCache {
+    challenges: HashMap<String, Instant>,
+    sessions: HashMap<String, Grant>,
+}
+#[derive(Clone)]
+struct Grant {
+    room: String,
+    member: String,
+    expires: Instant,
+}
+struct Error(StatusCode, &'static str);
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        (self.0, Json(serde_json::json!({"error":self.1}))).into_response()
+    }
+}
+fn db_err(err: impl std::fmt::Display) -> Error {
+    eprintln!("database: {err}");
+    Error(StatusCode::INTERNAL_SERVER_ERROR, "persistence error")
+}
+fn unauthorized() -> Error {
+    Error(StatusCode::UNAUTHORIZED, "authentication failed")
+}
+fn busy() -> Error {
+    Error(StatusCode::TOO_MANY_REQUESTS, "too many pending requests")
+}
+fn conflict() -> Error {
+    Error(
+        StatusCode::CONFLICT,
+        "roster changed; retry send after refreshing",
+    )
+}
+
+pub async fn run(bind: SocketAddr, db: &Path) -> anyhow::Result<()> {
+    let db = Connection::open(db)?;
+    db.execute_batch(
+        "
+      PRAGMA journal_mode=WAL;
+      PRAGMA foreign_keys=ON;
+      CREATE TABLE IF NOT EXISTS members (
+        room TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(room,id)
+      );
+      CREATE TABLE IF NOT EXISTS messages (
+        cursor INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL, id TEXT NOT NULL,
+        entry TEXT NOT NULL, UNIQUE(room,id)
+      );
+      CREATE INDEX IF NOT EXISTS room_feed ON messages(room,cursor);
+    ",
+    )?;
+    let (updates, _) = broadcast::channel(128);
+    let app = App(Arc::new(Store {
+        db: Mutex::new(db),
+        auth: Mutex::new(AuthCache::default()),
+        updates,
+    }));
+    let router = Router::new()
+        .route("/health", get(|| async { "ok" }))
+        .route("/v1/challenge", post(make_nonce))
+        .route("/v1/session", post(register))
+        .route("/v1/roster", get(roster))
+        .route("/v1/messages", post(send_message))
+        .route("/v1/events", get(feed))
+        .layer(DefaultBodyLimit::max(192 * 1024))
+        .with_state(app);
+    let listener = tokio::net::TcpListener::bind(bind)
+        .await
+        .context("bind server address")?;
+    eprintln!("Antikythera listening on {}", listener.local_addr()?);
+    axum::serve(listener, router)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}
+async fn make_nonce(State(app): State<App>) -> Web<Json<Nonce>> {
+    let mut a = app.0.auth.lock().map_err(db_err)?;
+    a.challenges.retain(|_, t| *t > Instant::now());
+    if a.challenges.len() >= MAX_AUTH {
+        return Err(busy());
+    }
+    let nonce = fresh();
+    a.challenges
+        .insert(nonce.clone(), Instant::now() + NONCE_TTL);
+    Ok(Json(Nonce { nonce }))
+}
+async fn register(State(app): State<App>, Json(req): Json<Auth>) -> Web<Json<Session>> {
+    {
+        let mut a = app.0.auth.lock().map_err(db_err)?;
+        if a.challenges
+            .remove(&req.nonce)
+            .is_none_or(|t| t <= Instant::now())
+        {
+            return Err(unauthorized());
+        }
+    }
+    req.member.verify(&req.room).map_err(|_| unauthorized())?;
+    let signed = auth_bytes(&req.room, &req.member.id, &req.nonce).map_err(|_| unauthorized())?;
+    req.member
+        .verify_sig(&signed, &req.sig)
+        .map_err(|_| unauthorized())?;
+    let mut a = app.0.auth.lock().map_err(db_err)?;
+    a.sessions.retain(|_, v| v.expires > Instant::now());
+    if a.sessions.len() >= MAX_AUTH {
+        return Err(busy());
+    }
+    {
+        let db = app.0.db.lock().map_err(db_err)?;
+        let count: i64 = db
+            .query_row(
+                "SELECT count(*) FROM members WHERE room=?1",
+                [&req.room],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
+        let existing: Option<i64> = db
+            .query_row(
+                "SELECT 1 FROM members WHERE room=?1 AND id=?2",
+                params![req.room, req.member.id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_err)?;
+        if count >= MAX_MEMBERS as i64 && existing.is_none() {
+            return Err(Error(StatusCode::CONFLICT, "room is full"));
+        }
+        db.execute(
+            "INSERT INTO members(room,id,data) VALUES (?1,?2,?3)
+            ON CONFLICT(room,id) DO UPDATE SET data=excluded.data",
+            params![
+                req.room,
+                req.member.id,
+                serde_json::to_string(&req.member).map_err(db_err)?
+            ],
+        )
+        .map_err(db_err)?;
+    }
+    let token = fresh();
+    a.sessions.insert(
+        token.clone(),
+        Grant {
+            room: req.room,
+            member: req.member.id,
+            expires: Instant::now() + SESSION_TTL,
+        },
+    );
+    Ok(Json(Session { token }))
+}
+fn auth(app: &App, headers: &HeaderMap) -> Web<Grant> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .ok_or_else(unauthorized)?;
+    app.0
+        .auth
+        .lock()
+        .map_err(db_err)?
+        .sessions
+        .get(token)
+        .filter(|g| g.expires > Instant::now())
+        .cloned()
+        .ok_or_else(unauthorized)
+}
+fn members(db: &Connection, room: &str) -> Web<Vec<Member>> {
+    let mut stmt = db
+        .prepare("SELECT data FROM members WHERE room=?1 ORDER BY id")
+        .map_err(db_err)?;
+    let rows = stmt
+        .query_map([room], |r| r.get::<_, String>(0))
+        .map_err(db_err)?;
+    rows.map(|row| serde_json::from_str(&row.map_err(db_err)?).map_err(db_err))
+        .collect()
+}
+async fn roster(State(app): State<App>, headers: HeaderMap) -> Web<Json<Vec<Member>>> {
+    let g = auth(&app, &headers)?;
+    let db = app.0.db.lock().map_err(db_err)?;
+    Ok(Json(members(&db, &g.room)?))
+}
+async fn send_message(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(message): Json<Message>,
+) -> Web<Json<Posted>> {
+    let g = auth(&app, &headers)?;
+    if message.sender != g.member {
+        return Err(unauthorized());
+    }
+    let cursor = {
+        let db = app.0.db.lock().map_err(db_err)?;
+        let roster = members(&db, &g.room)?;
+        let sender = roster
+            .iter()
+            .find(|m| m.id == g.member)
+            .ok_or_else(unauthorized)?;
+        message.verify(&g.room, sender).map_err(|_| {
+            Error(
+                StatusCode::BAD_REQUEST,
+                "invalid message signature or envelope",
+            )
+        })?;
+        if message.boxes.len() != roster.len()
+            || roster.iter().any(|m| !message.boxes.contains_key(&m.id))
+        {
+            return Err(conflict());
+        }
+        let mut entry = Entry {
+            cursor: 0,
+            sender: sender.clone(),
+            message,
+        };
+        let data = serde_json::to_string(&entry).map_err(db_err)?;
+        let written = db
+            .execute(
+                "INSERT INTO messages(room,id,entry) VALUES (?1,?2,?3)
+            ON CONFLICT(room,id) DO NOTHING",
+                params![g.room, entry.message.id, data],
+            )
+            .map_err(db_err)?;
+        if written == 0 {
+            let (cursor, saved): (i64, String) = db
+                .query_row(
+                    "SELECT cursor,entry FROM messages WHERE room=?1 AND id=?2",
+                    params![g.room, entry.message.id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(db_err)?;
+            let saved: Entry = serde_json::from_str(&saved).map_err(db_err)?;
+            if saved.message.sig != entry.message.sig {
+                return Err(Error(StatusCode::CONFLICT, "message ID reused"));
+            }
+            cursor
+        } else {
+            entry.cursor = db.last_insert_rowid();
+            entry.cursor
+        }
+    };
+    let _ = app.0.updates.send(());
+    Ok(Json(Posted { cursor }))
+}
+fn read_batch(app: &App, room: &str, after: i64) -> Web<Vec<Entry>> {
+    let db = app.0.db.lock().map_err(db_err)?;
+    let mut stmt=db.prepare("SELECT cursor,entry FROM messages WHERE room=?1 AND cursor>?2 ORDER BY cursor LIMIT 50").map_err(db_err)?;
+    let rows = stmt
+        .query_map(params![room, after], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(db_err)?;
+    rows.map(|row| {
+        let (cursor, s) = row.map_err(db_err)?;
+        let mut entry: Entry = serde_json::from_str(&s).map_err(db_err)?;
+        entry.cursor = cursor;
+        Ok(entry)
+    })
+    .collect()
+}
+#[derive(Deserialize)]
+struct Feed {
+    after: Option<i64>,
+}
+async fn feed(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(q): Query<Feed>,
+) -> Web<impl IntoResponse> {
+    let g = auth(&app, &headers)?;
+    let mut cursor = if let Some(h) = headers.get("last-event-id") {
+        h.to_str()
+            .ok()
+            .and_then(|s| s.parse::<i64>().ok())
+            .ok_or(Error(StatusCode::BAD_REQUEST, "invalid cursor"))?
+    } else {
+        q.after.unwrap_or(0)
+    };
+    if cursor < 0 {
+        return Err(Error(StatusCode::BAD_REQUEST, "invalid cursor"));
+    }
+    let mut updates = app.0.updates.subscribe();
+    let stream = async_stream::stream! {
+        while Instant::now()<g.expires {
+            match read_batch(&app,&g.room,cursor) {
+                Ok(rows) if !rows.is_empty() => {
+                    for entry in rows {
+                        cursor=entry.cursor;
+                        match Event::default().event("message").id(cursor.to_string()).json_data(&entry) {
+                            Ok(event)=>yield Ok::<Event,Infallible>(event),
+                            Err(_)=>{yield Ok(Event::default().event("error").data("encode error"));return;}
+                        }
+                    }
+                }
+                Ok(_)=>{ let _=tokio::time::timeout(Duration::from_secs(5),updates.recv()).await; }
+                Err(_)=>{yield Ok(Event::default().event("error").data("persistence error"));return;}
+            }
+        }
+    };
+    Ok((
+        [
+            (header::CACHE_CONTROL, "no-cache, no-transform"),
+            (header::HeaderName::from_static("x-accel-buffering"), "no"),
+        ],
+        Sse::new(stream).keep_alive(KeepAlive::default()),
+    ))
+}
