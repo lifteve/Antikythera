@@ -1,3 +1,6 @@
+mod attachment;
+mod file_cli;
+mod objects;
 mod protocol;
 mod server;
 
@@ -62,6 +65,36 @@ enum Action {
         /// Stop after this many messages addressed to this profile.
         #[arg(long)]
         limit: Option<usize>,
+    },
+    /// List identities waiting for the room owner to admit them.
+    EpochCandidates {
+        #[arg(long)]
+        profile: PathBuf,
+    },
+    /// Install a fresh room key for the owner plus exactly these members.
+    EpochRotate {
+        #[arg(long)]
+        profile: PathBuf,
+        #[arg(long)]
+        member: Vec<String>,
+    },
+    /// Encrypt and send a file. Keep the private state file for safe resumption.
+    Attach {
+        #[arg(long)]
+        profile: PathBuf,
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long)]
+        resume: PathBuf,
+    },
+    /// Download, authenticate and atomically save a file without overwriting.
+    Download {
+        #[arg(long)]
+        profile: PathBuf,
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        output: PathBuf,
     },
     /// List verified members and key fingerprints.
     Members {
@@ -224,6 +257,22 @@ async fn stream(relay: &Relay, p: &Profile, mut cursor: i64, limit: Option<usize
                             cursor = entry.cursor;
                             retry = Duration::from_secs(1);
                         }
+                        Some(Ok(e)) if e.event == "attachment" => {
+                            let notice: attachment::Notice = serde_json::from_str(&e.data)?;
+                            ensure!(notice.cursor.to_string() == e.id, "SSE cursor mismatch");
+                            if notice.cursor <= cursor {
+                                continue;
+                            }
+                            print_json(
+                                &serde_json::json!({"type":"attachment","cursor":notice.cursor,"room":room,"attachment_id":notice.attachment,"epoch":notice.epoch,"sender":notice.sender}),
+                            )?;
+                            count += 1;
+                            if limit.is_some_and(|n| count >= n) {
+                                return Ok(());
+                            }
+                            cursor = notice.cursor;
+                            retry = Duration::from_secs(1);
+                        }
                         Some(Ok(e)) if e.event == "error" => bail!("relay SSE error: {}", e.data),
                         Some(Ok(_)) => {}
                         _ => break,
@@ -299,6 +348,23 @@ async fn main() -> Result<()> {
             after,
             limit,
         } => stream(&Relay::new(&cli.relay)?, &profile(&path)?, after, limit).await,
+        Action::EpochCandidates { profile: path } => {
+            file_cli::candidates(&Relay::new(&cli.relay)?, &profile(&path)?).await
+        }
+        Action::EpochRotate {
+            profile: path,
+            member,
+        } => file_cli::rotate(&Relay::new(&cli.relay)?, &profile(&path)?, member).await,
+        Action::Attach {
+            profile: path,
+            file,
+            resume,
+        } => file_cli::attach(&Relay::new(&cli.relay)?, &profile(&path)?, &file, &resume).await,
+        Action::Download {
+            profile: path,
+            id,
+            output,
+        } => file_cli::download(&Relay::new(&cli.relay)?, &profile(&path)?, &id, &output).await,
         Action::Members { profile: path } => {
             let p = profile(&path)?;
             let relay = Relay::new(&cli.relay)?;

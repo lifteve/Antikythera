@@ -96,7 +96,7 @@ impl Profile {
     pub fn sign_auth(&self, nonce: &str) -> Result<String> {
         self.sign(&auth_bytes(&self.room()?, &self.id()?, nonce)?)
     }
-    fn sign(&self, bytes: &[u8]) -> Result<String> {
+    pub(crate) fn sign(&self, bytes: &[u8]) -> Result<String> {
         Ok(hex::encode(self.signing()?.sign(bytes).to_bytes()))
     }
 }

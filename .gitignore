@@ -4,3 +4,4 @@
 *.sqlite-wal
 *.profile.json
 *.invite
+*.upload-state.json
