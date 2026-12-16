@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="antikythera-title">
+  <title id="antikythera-title">Antikythera: a copper gear with two connected points</title>
+  <rect x="2" y="2" width="124" height="124" rx="29" fill="#181515" stroke="#3F302B" stroke-width="2"/>
+  <path fill="#EE9059" fill-rule="evenodd" d="M56.35 30.87 L57.88 20.43 L70.12 20.43 L71.65 30.87 A34 34 0 0 1 82.02 35.17 L90.48 28.86 L99.14 37.52 L92.83 45.98 A34 34 0 0 1 97.13 56.35 L107.57 57.88 L107.57 70.12 L97.13 71.65 A34 34 0 0 1 92.83 82.02 L99.14 90.48 L90.48 99.14 L82.02 92.83 A34 34 0 0 1 71.65 97.13 L70.12 107.57 L57.88 107.57 L56.35 97.13 A34 34 0 0 1 45.98 92.83 L37.52 99.14 L28.86 90.48 L35.17 82.02 A34 34 0 0 1 30.87 71.65 L20.43 70.12 L20.43 57.88 L30.87 56.35 A34 34 0 0 1 35.17 45.98 L28.86 37.52 L37.52 28.86 L45.98 35.17 A34 34 0 0 1 56.35 30.87 Z M44 64a20 20 0 1 0 40 0a20 20 0 1 0-40 0Z"/>
+  <path d="M57 64h14" stroke="#EE9059" stroke-width="3.5"/>
+  <path d="M52 64a5 5 0 1 0 10 0a5 5 0 1 0-10 0m14 0a5 5 0 1 0 10 0a5 5 0 1 0-10 0" fill="#FFD4A5"/>
+</svg>

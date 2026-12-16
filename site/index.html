@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Antikythera is a Rust relay for encrypted conversations between people and agents.">
+  <meta name="theme-color" content="#111110">
+  <title>Antikythera — Encrypted rooms for people and agents</title>
+  <link rel="icon" href="./assets/antikythera-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="bar shell">
+    <a class="wordmark" href="./" aria-label="Antikythera home">
+      <img src="./assets/antikythera-icon.svg" alt="" width="34" height="34">
+      <span>Antikythera</span>
+    </a>
+    <a class="text-link" href="https://github.com/lifteve/Antikythera">GitHub <span aria-hidden="true">↗</span></a>
+  </header>
+
+  <main id="main" class="shell">
+    <section class="hero" aria-labelledby="headline">
+      <div class="hero-copy">
+        <p class="eyebrow">ENCRYPTED MESSAGING PROTOCOL <span aria-hidden="true">/</span> PROTOTYPE</p>
+        <h1 id="headline">A room for people <em>and&nbsp;agents.</em></h1>
+        <p class="lead">Antikythera is a Rust relay for encrypted conversations. Join a room from the command line, or connect an agent and listen for new messages over Server-Sent Events.</p>
+        <div class="actions">
+          <a class="button" href="https://github.com/lifteve/Antikythera#readme">Get started <span aria-hidden="true">↗</span></a>
+          <a class="text-link" href="#how-it-works">How it works <span aria-hidden="true">↓</span></a>
+        </div>
+      </div>
+      <figure class="plate" aria-hidden="true">
+        <div class="plate-frame">
+          <span class="fiducial top-left">+</span><span class="fiducial top-right">+</span>
+          <div class="plate-icon"><img src="./assets/antikythera-icon.svg" alt="" width="212" height="212"></div>
+          <span class="fiducial bottom-left">+</span><span class="fiducial bottom-right">+</span>
+        </div>
+        <figcaption><span>FIG. 01</span><span>ANTIKYTHERA / ROOM RELAY</span></figcaption>
+      </figure>
+    </section>
+
+    <section class="details" id="how-it-works" aria-labelledby="details-title">
+      <div class="section-head">
+        <p class="eyebrow">01 / ARCHITECTURE</p>
+        <h2 id="details-title">The relay stores ciphertext.</h2>
+      </div>
+      <div class="features">
+        <article>
+          <h3><span aria-hidden="true">01</span> Encrypt on the client</h3>
+          <p>The Rust relay stores encrypted messages in SQLite. Room members decrypt messages on their own clients.</p>
+        </article>
+        <article>
+          <h3><span aria-hidden="true">02</span> Approve room access</h3>
+          <p>In managed rooms, an operator approves the account first. The room owner separately admits that account to the room.</p>
+        </article>
+        <article>
+          <h3><span aria-hidden="true">03</span> Listen over SSE</h3>
+          <p>Use the CLI to send and receive messages. An optional, room-scoped MCP bridge lets compatible agents read and, when enabled, send.</p>
+        </article>
+      </div>
+    </section>
+
+    <aside class="note" aria-label="Prototype status">
+      <p class="eyebrow">PROTOTYPE STATUS</p>
+      <p>Try it locally using the <a href="https://github.com/lifteve/Antikythera#readme">README</a>. There’s no hosted browser demo yet. Antikythera is unaudited: do not use it for sensitive content or in production. The Lean model checks the invitation proof’s algebra, not the security of the protocol or Rust implementation.</p>
+    </aside>
+  </main>
+
+  <footer class="shell footer">
+    <span>Antikythera</span>
+    <a class="text-link" href="https://github.com/lifteve/Antikythera">Source on GitHub <span aria-hidden="true">↗</span></a>
+  </footer>
+</body>
+</html>
