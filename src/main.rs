@@ -1,3 +1,4 @@
+mod account_cli;
 mod attachment;
 mod contact;
 mod contact_cli;
@@ -33,6 +34,13 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Manage a macOS Keychain identity against the separate v2 account relay.
+    Account {
+        #[arg(long, default_value = "default", global = true)]
+        slot: String,
+        #[command(subcommand)]
+        action: account_cli::AccountAction,
+    },
     /// Open contact requests and approve or connect a two-person room.
     Contact {
         #[command(subcommand)]
@@ -44,6 +52,18 @@ enum Action {
         bind: SocketAddr,
         #[arg(long, default_value = "antikythera.sqlite")]
         db: PathBuf,
+    },
+    /// Run the isolated approved-account API (not the legacy chat relay).
+    ServeAccount {
+        #[arg(long, default_value = "127.0.0.1:7879")]
+        bind: SocketAddr,
+        #[arg(long, default_value = "antikythera-accounts.sqlite")]
+        db: PathBuf,
+    },
+    /// Manage account enrollment locally without exposing an HTTP admin API.
+    AccountAdmin {
+        #[command(subcommand)]
+        action: AccountAdminAction,
     },
     /// Generate a new room's secret invitation file (share privately).
     Invite {
@@ -63,6 +83,9 @@ enum Action {
     Send {
         #[arg(long)]
         profile: PathBuf,
+        /// Explicit room ID; must match the profile.
+        #[arg(long)]
+        room: Option<String>,
     },
     /// Receive decrypted NDJSON, resuming from the last event after reconnect.
     Listen {
@@ -111,6 +134,17 @@ enum Action {
     Members {
         #[arg(long)]
         profile: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum AccountAdminAction {
+    /// Approve a pending registration by its request ID.
+    Approve {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        registration_id: String,
     },
 }
 
@@ -397,8 +431,19 @@ async fn stream(
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.action {
+        Action::Account { slot, action } => account_cli::run(&cli.relay, &slot, action).await,
         Action::Contact { action } => contact_cli::run(action, &Relay::new(&cli.relay)?).await,
         Action::Serve { bind, db } => server::run(bind, &db).await,
+        Action::ServeAccount { bind, db } => antikythera::account_server::run(bind, &db).await,
+        Action::AccountAdmin { action } => match action {
+            AccountAdminAction::Approve {
+                db,
+                registration_id,
+            } => print_json(&antikythera::account_server::approve(
+                &db,
+                &registration_id,
+            )?),
+        },
         Action::Invite { output } => write_secret(&output, new_invite().as_bytes()),
         Action::Join {
             invite,
@@ -417,8 +462,17 @@ async fn main() -> Result<()> {
             })?;
             print_json(&serde_json::json!({"room":p.room()?,"member":p.id()?}))
         }
-        Action::Send { profile: path } => {
+        Action::Send {
+            profile: path,
+            room,
+        } => {
             let p = profile(&path)?;
+            if let Some(selected) = room {
+                ensure!(
+                    selected == p.room()?,
+                    "selected room does not match the profile"
+                );
+            }
             let mut data = Vec::new();
             std::io::stdin()
                 .take((MAX_TEXT + 1) as u64)

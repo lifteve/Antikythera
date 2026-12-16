@@ -3,6 +3,12 @@ name = "antikythera"
 version = "0.1.0"
 edition = "2024"
 publish = false
+default-run = "antikythera"
+
+[[bin]]
+name = "antikythera-mcp"
+path = "src/bin/antikythera-mcp.rs"
+required-features = ["mcp"]
 
 [dependencies]
 anyhow = "1"
@@ -29,6 +35,13 @@ hmac = "0.12"
 md-5 = "0.10"
 time = { version = "0.3", features = ["formatting", "macros"] }
 tempfile = "3"
+zeroize = { version = "1", features = ["derive"] }
+rmcp = { version = "=3.15.0", default-features = false, features = ["server", "macros", "schemars", "transport-streamable-http-server"], optional = true }
+subtle = { version = "2", optional = true }
 
 [features]
 object-http3 = ["reqwest/http3"]
+mcp = ["dep:rmcp", "dep:subtle"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "=3.7.0"

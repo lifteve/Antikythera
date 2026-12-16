@@ -1,5 +1,12 @@
 {
   "entities": {
+    "requirement.agent_room_boundary": {
+      "verifier_files": {
+        "tests/mcp_e2e.py": {
+          "content_hash": "eccd7249df365f0450b57e7d5f52212dec53417438153a26267ce81d92e92223"
+        }
+      }
+    },
     "requirement.approved_direct_text": {
       "verifier_files": {
         "tests/contact_e2e.py": {
@@ -11,6 +18,13 @@
       "verifier_files": {
         "tests/attachments_e2e.py": {
           "content_hash": "c75058c2d36862867e3ee3be5b6f9b8b3a75451cf095e5709f82b98860d1b7cc"
+        }
+      }
+    },
+    "requirement.durable_client_key_replacement": {
+      "verifier_files": {
+        "src/account/machine_test.rs": {
+          "content_hash": "b4a35d3dd0a090e097b6aad8b85ad3327120e9b59b5f0c42a4a14319ab72af94"
         }
       }
     },
@@ -82,6 +96,59 @@
           "file": "src/server.rs",
           "signature_hash": "6464c39527a2fb33899e28aca3cee9f536eea3293068aa70547ab49780e795fd",
           "body_hash": "e3db9dc1dcdb00be6b84e2351bdb45fee306569d02f14adfa3aa95d6c1f31b35"
+        }
+      }
+    },
+    "invariant.stable_account_key_rotation": {
+      "verifier_files": {
+        "src/account_server_test.rs": {
+          "content_hash": "8bb027870866024e702e98802d025f11a745fd02f18e04ddecc220b4767a5b44"
+        }
+      }
+    },
+    "interface.account_api": {
+      "signatures": {
+        "crate::account_protocol::transcript": {
+          "file": "src/account_protocol.rs",
+          "signature_hash": "c58d86e03920773fa31ffb0d874477f1c7aa43f57d85535484c6fc349bee5118"
+        },
+        "crate::account_server::approve": {
+          "file": "src/account_server.rs",
+          "signature_hash": "82c66385c9d2d106e473c38a4f402c5a4979ac9052fd072342d1997529465b55"
+        },
+        "crate::account_server::rotate": {
+          "file": "src/account_server.rs",
+          "signature_hash": "fe3ee0d720580196a869ad018c4387c086d093e7cec792598cf41be759fbf371"
+        },
+        "crate::account_server::router": {
+          "file": "src/account_server.rs",
+          "signature_hash": "dfadb8bef597ea44a21a869a6b64ac6216107cef5065b7d69e42b3a22bf1b881"
+        }
+      },
+      "verifier_files": {
+        "src/account_server_test.rs": {
+          "content_hash": "8bb027870866024e702e98802d025f11a745fd02f18e04ddecc220b4767a5b44"
+        }
+      }
+    },
+    "interface.agent_mcp": {
+      "signatures": {
+        "crate::bin::antikythera-mcp::RoomTools::messages_since": {
+          "file": "src/bin/antikythera-mcp.rs",
+          "signature_hash": "307fdf34601a893cbaa5835b82e9c6c1e04ebb232cb540b674dd698219b80302"
+        },
+        "crate::bin::antikythera-mcp::RoomTools::send_message": {
+          "file": "src/bin/antikythera-mcp.rs",
+          "signature_hash": "691e0d5940a04c40c01dbb15052d7b2e452fd419a1b2c935dbd9393dfea36eb3"
+        },
+        "crate::bin::antikythera-mcp::authorize": {
+          "file": "src/bin/antikythera-mcp.rs",
+          "signature_hash": "05a6386c2ec55dfffe5feb0ae3a394f5349ee9576c2c007f1f052f33d8ef8565"
+        }
+      },
+      "verifier_files": {
+        "tests/mcp_e2e.py": {
+          "content_hash": "eccd7249df365f0450b57e7d5f52212dec53417438153a26267ce81d92e92223"
         }
       }
     },

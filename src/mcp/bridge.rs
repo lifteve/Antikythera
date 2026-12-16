@@ -1,0 +1,122 @@
+use super::config::{Config, is_hex_id};
+use anyhow::{Context, Result, ensure};
+use serde_json::Value;
+use std::{process::Stdio, time::Duration};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::{Child, Command},
+    time::{Instant, timeout, timeout_at},
+};
+
+const MAX_EVENT_BYTES: usize = 32 * 1024;
+const READ_WINDOW: Duration = Duration::from_secs(3);
+const SEND_WINDOW: Duration = Duration::from_secs(12);
+
+fn command(config: &Config, action: &str) -> Command {
+    let mut command = Command::new(&config.cli);
+    command
+        .env_clear()
+        .arg("--relay")
+        .arg(&config.relay)
+        .arg(action)
+        .arg("--profile")
+        .arg(&config.profile)
+        .arg("--room")
+        .arg(&config.room)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    command
+}
+
+async fn finish(child: &mut Child, deadline: Instant) -> Result<()> {
+    ensure!(
+        timeout_at(deadline, child.wait()).await??.success(),
+        "CLI failed"
+    );
+    Ok(())
+}
+
+pub async fn read(config: &Config, after: i64, limit: usize) -> Result<(Vec<Value>, i64)> {
+    let deadline = Instant::now() + READ_WINDOW;
+    let mut child = command(config, "listen")
+        .arg("--after")
+        .arg(after.to_string())
+        .arg("--limit")
+        .arg(limit.to_string())
+        .spawn()?;
+    let mut stdout = BufReader::new(child.stdout.take().context("CLI output unavailable")?);
+    let mut events = Vec::with_capacity(limit);
+    let mut cursor = after;
+    while events.len() < limit {
+        let mut line = Vec::new();
+        let mut limited = (&mut stdout).take((MAX_EVENT_BYTES + 1) as u64);
+        let read = match timeout_at(deadline, limited.read_until(b'\n', &mut line)).await {
+            Ok(read) => read?,
+            Err(_) => {
+                // Preserve already parsed complete events. A partial event never advances the cursor.
+                if let Ok(Some(status)) = child.try_wait() {
+                    ensure!(status.success(), "CLI failed");
+                } else {
+                    child.start_kill()?;
+                    let _ = timeout(Duration::from_secs(1), child.wait()).await;
+                }
+                return Ok((events, cursor));
+            }
+        };
+        if read == 0 {
+            break;
+        }
+        ensure!(
+            read <= MAX_EVENT_BYTES && line.last() == Some(&b'\n'),
+            "invalid CLI event"
+        );
+        let event: Value = serde_json::from_slice(&line)?;
+        let next = event
+            .get("cursor")
+            .and_then(Value::as_i64)
+            .context("missing cursor")?;
+        ensure!(
+            next > cursor && event.get("room").and_then(Value::as_str) == Some(&config.room),
+            "CLI event does not belong to this room/cursor"
+        );
+        cursor = next;
+        events.push(event);
+    }
+    finish(&mut child, deadline + Duration::from_millis(500)).await?;
+    Ok((events, cursor))
+}
+
+pub async fn send(config: &Config, text: &str) -> Result<Value> {
+    ensure!(config.allow_send, "connector is read-only");
+    let mut child = command(config, "send").stdin(Stdio::piped()).spawn()?;
+    let deadline = Instant::now() + SEND_WINDOW;
+    timeout_at(deadline, async {
+        let mut stdin = child.stdin.take().context("CLI input unavailable")?;
+        stdin.write_all(text.as_bytes()).await?;
+        drop(stdin);
+        let mut receipt = Vec::new();
+        child
+            .stdout
+            .take()
+            .context("CLI output unavailable")?
+            .take(2049)
+            .read_to_end(&mut receipt)
+            .await?;
+        ensure!(receipt.len() <= 2048, "invalid CLI receipt");
+        finish(&mut child, deadline).await?;
+        let receipt: Value = serde_json::from_slice(&receipt)?;
+        let id = receipt
+            .get("message_id")
+            .and_then(Value::as_str)
+            .context("missing message ID")?;
+        let cursor = receipt
+            .get("cursor")
+            .and_then(Value::as_i64)
+            .context("missing cursor")?;
+        ensure!(cursor > 0 && is_hex_id(id), "invalid CLI receipt");
+        Ok(serde_json::json!({"message_id": id, "cursor": cursor}))
+    })
+    .await?
+}

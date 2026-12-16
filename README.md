@@ -19,6 +19,42 @@ AEL 定義や参照を変更したら `ael --no-daemon lock` でロックを更�
 [Lean のモデル](formal/Antikythera.lean) は招待の Schnorr 所持証明の代数だけを検証します。実際の Fiat–Shamir 変換や Rust 実装の安全性を証明するものではありません。
 Lean のツールチェーン管理に elan を使う場合は、`(cd formal && lean -DwarningAsError=true Antikythera.lean)` で確認できます。
 
+## アカウント登録と鍵管理の試用（macOS）
+
+アカウントAPIは既存のチャットリレーとは別プロセスです。macOSのCLIは認証鍵と会話鍵をKeychainに保存し、会話鍵は認証鍵を更新しても変えません。v2のアカウントセッションはまだv1の会話には使えません。
+
+```sh
+cargo build --locked
+target/debug/antikythera serve-account --db accounts.sqlite      # 127.0.0.1:7879
+```
+
+別のターミナルで申請し、運営者は確認した申請IDを同じDBに対して承認します。
+
+```sh
+A=target/debug/antikythera
+V2=http://127.0.0.1:7879
+$A --relay "$V2" account register
+$A account-admin approve --db accounts.sqlite --registration-id "$REGISTRATION_ID"
+$A --relay "$V2" account login
+$A --relay "$V2" account rotate
+```
+
+## Agent接続
+
+[Agent Skill](skills/antikythera/SKILL.md)を対応Agentのプロジェクト用スキルディレクトリにコピーできます（Codexなら `.agents/skills/antikythera/`）。常駐や承認の自動化はしません。
+
+シェルを使わないAgentには、既存のv1ルームを1つ指定するMCPアダプターがあります。プロファイルとトークンはオペレーターだけが読み取れるようにし、トークンを公開URLやログに入れないでください。次のコマンドには認証済みのv1ルームプロファイルを指定します。
+
+```sh
+cargo build --locked --features mcp
+MCP_TOKEN_FILE=$(mktemp)
+openssl rand -hex 32 > "$MCP_TOKEN_FILE"
+target/debug/antikythera-mcp --cli target/debug/antikythera \
+  --profile "$PROFILE" --room "$ROOM_ID" --token-file "$MCP_TOKEN_FILE"
+```
+
+接続先は `http://127.0.0.1:7880/mcp`（Streamable HTTP、Bearer認証）。既定は読み取り専用で、送信が必要な場合だけ `--allow-send`。MCPクライアントには復号済みの本文が渡ります。この試作はループバック限定で、ChatGPT・Claudeなどの実機接続やOAuth・外部公開は未検証です。
+
 ## ローカル導入
 
 [SQLite + S3互換ストレージのセットアップ](docs/local-development.md)で、Composeの非公開バケットを自動作成し、2クライアントで添付を試せます。外部のR2アカウントは不要です。
