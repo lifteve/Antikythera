@@ -28,10 +28,10 @@ ael.Component("relay") {
     title = "Relay and persistence"
     parent = ref.component("antikythera")
     statement = "The relay admits identities, commits room changes and encrypted rows to SQLite, and rechecks privileges at each event batch."
-    uses = [ref.component("protocol_codec"), ref.component("object_transport")]
-    implements = [ref.interface("relay_api"), ref.interface("room_events"), ref.interface("attachment_control")]
+    uses = [ref.component("protocol_codec"), ref.component("object_transport"), ref.component("account_service")]
+    implements = [ref.interface("relay_api"), ref.interface("room_events"), ref.interface("attachment_control"), ref.interface("managed_group_access")]
     satisfies = [ref.requirement("secret_room_admission"), ref.requirement("epoch_group_text"), ref.requirement("approved_direct_text"), ref.requirement("room_scoped_replay"), ref.requirement("direct_attachment_objects")]
-    preserves = [ref.invariant("session_room_binding"), ref.invariant("epoch_membership"), ref.invariant("private_attachment_bulk")]
+    preserves = [ref.invariant("session_room_binding"), ref.invariant("epoch_membership"), ref.invariant("private_attachment_bulk"), ref.invariant("managed_group_two_gates")]
 }
 
 ael.Component("object_transport") {
@@ -246,7 +246,7 @@ ael.Interface("account_api") {
     mechanism = "api"
     compatibility = "v2 account preview only: POST /v2/auth/challenges, /v2/registrations, /v2/registrations/status, /v2/sessions, /v2/account/keys/rotate; GET /v2/me."
     statement = "The account service issues signed-purpose challenges, records enrollment requests, and provides approved-user sessions independent of room grants."
-    description = "The listener binds to loopback and does not mount legacy room routes. New account sessions do not authenticate v1 chat. Rotations require the account bearer as well as proofs bound to the two keys and nonce."
+    description = "The account-only listener binds to loopback with no room routes. The managed listener may exchange a current account bearer for a room-scoped grant; the legacy listener never accepts account bearers directly. Rotation proves both signing keys."
     preserves = [ref.invariant("stable_account_key_rotation")]
 }
 
@@ -283,7 +283,25 @@ ael.Requirement("agent_room_boundary") {
 ael.Interface("agent_mcp") {
     title = "Room-scoped MCP"
     mechanism = "api"
-    compatibility = "Optional mcp feature; loopback Streamable HTTP at /mcp, separate bearer token; v1 room profiles only."
+    compatibility = "Optional mcp feature; loopback Streamable HTTP at /mcp and separate MCP bearer token. Legacy rooms use a v1 profile; managed groups use a room profile and a configured v2 account slot."
     statement = "An authenticated Agent can poll messages_since with a bounded event window and can send_message only on an operator-enabled connector."
-    description = "The cursor advances after successfully processed events. No OAuth, outbound hosting, MCP push subscription, or v2 account-to-room credential exchange is provided."
+    description = "The cursor advances after successfully processed events. The bridge retains one configured room in either mode. No OAuth, outbound hosting or MCP push subscription is provided."
+}
+
+
+ael.Invariant("managed_group_two_gates") {
+    title = "Account enrollment and room admission are independent"
+    category = "security"
+    scope = [ref.component("relay"), ref.component("account_service")]
+    statement = "Only an approved account can bind an independent room profile to its stable user ID. Before an owner admits that profile to the current epoch, it cannot send, receive or fetch room content."
+    description = "A room binds each stable user ID to exactly one member fingerprint and vice versa. Tagging the proof with that user ID prevents another approved account from replaying it. An auth-key rotation invalidates managed room grants and is rechecked at SSE batch boundaries, which does not recall already-sent events or keys."
+}
+
+ael.Interface("managed_group_access") {
+    title = "Approved-account group access"
+    mechanism = "api"
+    compatibility = "Explicit loopback serve-account-rooms mode: v2 account API plus v1 group routes with signed account-bound room-session exchange. It does not serve v1 contact/DM routes."
+    statement = "A signed connection proves the room profile and exchanges an account bearer once for a separately scoped room grant. The owner admits candidates with a group epoch rotation."
+    description = "Managed grants last at most 120 seconds and reuse does not extend expiry. Each room request and replay batch rechecks the active account signing key. Listener modes use separate SQLite databases. No automatic import from a legacy room or separately enrolled account-only database."
+    preserves = [ref.invariant("managed_group_two_gates"), ref.invariant("epoch_membership")]
 }

@@ -21,7 +21,7 @@ Lean のツールチェーン管理に elan を使う場合は、`(cd formal && 
 
 ## アカウント登録と鍵管理の試用（macOS）
 
-アカウントAPIは既存のチャットリレーとは別プロセスです。macOSのCLIは認証鍵と会話鍵をKeychainに保存し、会話鍵は認証鍵を更新しても変えません。v2のアカウントセッションはまだv1の会話には使えません。
+アカウントAPIは既存のチャットリレーとは別プロセスです。macOSのCLIは認証鍵と会話鍵をKeychainに保存し、会話鍵は認証鍵を更新しても変えません。従来の `serve` モードではv2のアカウントセッションを使いません。承認済みアカウントでグループに参加する場合は、下の管理グループモードを使います。
 
 ```sh
 cargo build --locked
@@ -39,11 +39,21 @@ $A --relay "$V2" account login
 $A --relay "$V2" account rotate
 ```
 
+## 承認済みアカウントでグループに参加
+
+`serve-account-rooms --db managed.sqlite` をループバックで起動し、この同じアドレスとDBに対して、上と同じ手順で運営者がオーナーと参加者のアカウントを承認します。従来の `serve` や `serve-account` のDBは流用せず、旧バイナリでこのDBを開かないでください。
+
+- ルームを作る人は `--account-slot owner join --invite … --profile … --name …` で先に参加を登録してから、招待を相手に渡します。
+- 参加者は自分の `--account-slot guest` を付けて `join` します。これは候補に入るだけで、本文はまだ読めません。
+- オーナーは `epoch-candidates` で `account_user_id` とメンバーの指紋を見て、対象の指紋を `epoch-rotate --member …` で承認します。その後 `send` / `listen --room …` が使えます。ルーム操作にも自分のアカウントスロットを指定します。
+
+このモードはグループ専用です。既存のDMや旧DBの移行は含みません。
+
 ## Agent接続
 
 [Agent Skill](skills/antikythera/SKILL.md)を対応Agentのプロジェクト用スキルディレクトリにコピーできます（Codexなら `.agents/skills/antikythera/`）。常駐や承認の自動化はしません。
 
-シェルを使わないAgentには、既存のv1ルームを1つ指定するMCPアダプターがあります。プロファイルとトークンはオペレーターだけが読み取れるようにし、トークンを公開URLやログに入れないでください。次のコマンドには認証済みのv1ルームプロファイルを指定します。
+シェルを使わないAgentには、ルームを1つ指定するMCPアダプターがあります。管理グループでは `--relay` に管理グループのURL、`--account-slot` に承認済みAgentのスロットを追加します。プロファイルとトークンはオペレーターだけが読み取れるようにし、トークンを公開URLやログに入れないでください。次のコマンドにはAgent自身のルームプロファイルを指定します。
 
 ```sh
 cargo build --locked --features mcp
