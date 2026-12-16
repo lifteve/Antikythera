@@ -45,6 +45,18 @@ enum Action {
         #[arg(long, default_value = "antikythera.sqlite")]
         db: PathBuf,
     },
+    /// Run the isolated approved-account API (not the legacy chat relay).
+    ServeAccount {
+        #[arg(long, default_value = "127.0.0.1:7879")]
+        bind: SocketAddr,
+        #[arg(long, default_value = "antikythera-accounts.sqlite")]
+        db: PathBuf,
+    },
+    /// Manage account enrollment locally without exposing an HTTP admin API.
+    AccountAdmin {
+        #[command(subcommand)]
+        action: AccountAdminAction,
+    },
     /// Generate a new room's secret invitation file (share privately).
     Invite {
         #[arg(long)]
@@ -111,6 +123,17 @@ enum Action {
     Members {
         #[arg(long)]
         profile: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum AccountAdminAction {
+    /// Approve a pending registration by its request ID.
+    Approve {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        registration_id: String,
     },
 }
 
@@ -399,6 +422,16 @@ async fn main() -> Result<()> {
     match cli.action {
         Action::Contact { action } => contact_cli::run(action, &Relay::new(&cli.relay)?).await,
         Action::Serve { bind, db } => server::run(bind, &db).await,
+        Action::ServeAccount { bind, db } => antikythera::account_server::run(bind, &db).await,
+        Action::AccountAdmin { action } => match action {
+            AccountAdminAction::Approve {
+                db,
+                registration_id,
+            } => print_json(&antikythera::account_server::approve(
+                &db,
+                &registration_id,
+            )?),
+        },
         Action::Invite { output } => write_secret(&output, new_invite().as_bytes()),
         Action::Join {
             invite,
