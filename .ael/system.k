@@ -249,3 +249,41 @@ ael.Interface("account_api") {
     description = "The listener binds to loopback and does not mount legacy room routes. New account sessions do not authenticate v1 chat. Rotations require the account bearer as well as proofs bound to the two keys and nonce."
     preserves = [ref.invariant("stable_account_key_rotation")]
 }
+
+ael.Component("account_client") {
+    title = "Local account and key storage"
+    parent = ref.component("antikythera")
+    statement = "The Rust account client holds independent signing and conversation seeds with a macOS Keychain backend."
+    uses = [ref.component("account_wire"), ref.component("account_service")]
+    consumes = [ref.interface("account_api")]
+    satisfies = [ref.requirement("durable_client_key_replacement")]
+}
+
+ael.Requirement("durable_client_key_replacement") {
+    title = "Key replacement can be resumed"
+    statement = "The replacement authentication key is durable before the request; the client reconciles with the server before retiring the local old key and does not change the conversation key."
+    description = "The new key must authenticate as the same user ID. Key storage errors must not be mistaken for absence. This backend does not import or migrate existing v1 room profiles."
+}
+
+ael.Component("mcp_bridge") {
+    title = "Room-scoped Agent bridge"
+    parent = ref.component("antikythera")
+    statement = "The optional Streamable HTTP binary exposes bounded v1 room operations via the standard CLI, runs on loopback, and treats decrypted messages as local tool data."
+    uses = [ref.component("client")]
+    implements = [ref.interface("agent_mcp")]
+    satisfies = [ref.requirement("agent_room_boundary")]
+}
+
+ael.Requirement("agent_room_boundary") {
+    title = "Agent tools cannot expand the configured room"
+    statement = "The operator configures exactly one room, trusted local CLI, profile and bearer. Tool input cannot change the room or invoke arbitrary commands. Sending is disabled unless enabled explicitly."
+    description = "No secrets or plaintext are logged by the adapter. An approved MCP client receives plaintext, so the connector host and token holder are inside the conversation's trust boundary."
+}
+
+ael.Interface("agent_mcp") {
+    title = "Room-scoped MCP"
+    mechanism = "api"
+    compatibility = "Optional mcp feature; loopback Streamable HTTP at /mcp, separate bearer token; v1 room profiles only."
+    statement = "An authenticated Agent can poll messages_since with a bounded event window and can send_message only on an operator-enabled connector."
+    description = "The cursor advances after successfully processed events. No OAuth, outbound hosting, MCP push subscription, or v2 account-to-room credential exchange is provided."
+}

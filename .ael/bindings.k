@@ -122,3 +122,24 @@ impl.Bind(ref.interface("account_api")) {
 impl.Bind(ref.invariant("stable_account_key_rotation")) {
     verified_by = [impl.file("src/account_server_test.rs", "Checks atomic rotation, old sessions and signing key revoked, stable user ID and restart.")]
 }
+
+impl.Bind(ref.component("account_client")) {
+    owns = [impl.glob("src/account/**"), impl.glob("src/account_cli.rs")]
+}
+impl.Bind(ref.requirement("durable_client_key_replacement")) {
+    verified_by = [impl.file("src/account/machine_test.rs", "Exercises interrupted rotation and preserves the conversation key.")]
+}
+impl.Bind(ref.component("mcp_bridge")) {
+    owns = [impl.glob("src/bin/antikythera-mcp.rs"), impl.glob("src/mcp/**")]
+}
+impl.Bind(ref.interface("agent_mcp")) {
+    code = [
+        impl.symbol("RoomTools::messages_since", "src/bin/antikythera-mcp.rs", "Reads a bounded page from the pinned room."),
+        impl.symbol("RoomTools::send_message", "src/bin/antikythera-mcp.rs", "Requires an operator-enabled send capability."),
+        impl.symbol("authorize", "src/bin/antikythera-mcp.rs", "Authenticates the fixed connector and rejects untrusted browser origins."),
+    ]
+    verified_by = [impl.file("tests/mcp_e2e.py", "Exercises MCP negotiation, unauthorized access, room isolation, cursor and send opt-in.")]
+}
+impl.Bind(ref.requirement("agent_room_boundary")) {
+    verified_by = [impl.file("tests/mcp_e2e.py", "Uses synthetic profiles to check that MCP cannot switch rooms or send on a read-only connector.")]
+}
