@@ -64,6 +64,13 @@ enum Action {
         #[arg(long, default_value = "antikythera-accounts.sqlite")]
         db: PathBuf,
     },
+    /// Run account enrollment and owner-approved group rooms on one listener.
+    ServeAccountRooms {
+        #[arg(long, default_value = "127.0.0.1:7878")]
+        bind: SocketAddr,
+        #[arg(long, default_value = "antikythera-account-rooms.sqlite")]
+        db: PathBuf,
+    },
     /// Manage account enrollment locally without exposing an HTTP admin API.
     AccountAdmin {
         #[command(subcommand)]
@@ -527,6 +534,7 @@ async fn main() -> Result<()> {
         Action::Account { slot, action } => account_cli::run(&cli.relay, &slot, action).await,
         Action::Contact { action } => contact_cli::run(action, &Relay::new(&cli.relay)?).await,
         Action::Serve { bind, db } => server::run(bind, &db).await,
+        Action::ServeAccountRooms { bind, db } => server::run_account_rooms(bind, &db).await,
         Action::ServeAccount { bind, db } => antikythera::account_server::run(bind, &db).await,
         Action::AccountAdmin { action } => match action {
             AccountAdminAction::Approve {

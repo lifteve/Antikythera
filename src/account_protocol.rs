@@ -108,3 +108,19 @@ pub fn transcript(
         role,
     ))?)
 }
+
+/// A managed room proof is not reusable with another account's bearer.
+pub fn room_grant_transcript(
+    room: &str,
+    member: &str,
+    nonce: &str,
+    account_user_id: &str,
+) -> Result<Vec<u8>> {
+    Ok(serde_json::to_vec(&(
+        "antikythera/managed-room-grant/v1",
+        room,
+        member,
+        nonce,
+        account_user_id,
+    ))?)
+}

@@ -3,7 +3,10 @@ use crate::{
     account_protocol::{
         Approval, Challenge, ChallengeRequest, Proof, ProofRole, Purpose, Rotation, transcript,
     },
-    account_store::{self, AccountStore, StoreError, canonical, random_hex},
+    account_store::{
+        self, AccountStore, StoreError, active_room_key, canonical, consume_exchange,
+        exchange_record, random_hex, token_hash,
+    },
 };
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -98,7 +101,6 @@ fn app(db: AccountStore) -> App {
 }
 fn router(state: App) -> Router {
     Router::new()
-        .route("/health", get(|| async { "ok" }))
         .route("/v2/auth/challenges", post(challenge))
         .route("/v2/registrations", post(register))
         .route("/v2/registrations/status", post(registration_status))
@@ -114,10 +116,11 @@ pub async fn run(bind: SocketAddr, db: &Path) -> Result<()> {
         bind.ip().is_loopback(),
         "account preview must bind to loopback; use a trusted HTTPS reverse proxy for remote access"
     );
+    crate::listener_db::claim(db, crate::listener_db::ListenerMode::AccountOnly)?;
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .context("bind account listener")?;
-    let app = router(app(AccountStore::open(db)?));
+    let app = router(app(AccountStore::open(db)?)).route("/health", get(|| async { "ok" }));
     eprintln!(
         "Antikythera account preview listening on {}",
         listener.local_addr()?
@@ -262,3 +265,82 @@ async fn rotate(
 #[cfg(test)]
 #[path = "account_server_test.rs"]
 mod tests;
+
+/// Build account endpoints for a combined listener. The caller has already
+/// claimed this database for managed rooms and provides the health route.
+pub fn managed_account_routes(db: &Path) -> Result<Router> {
+    Ok(router(app(AccountStore::open(db)?)))
+}
+
+/// Link held by a room grant after exchanging its one-use account bearer.
+/// Account key rotation, account approval and original expiry still govern it.
+#[derive(Clone)]
+pub struct RoomAccountSession {
+    user_id: String,
+    signing_key: String,
+    expires: i64,
+}
+impl RoomAccountSession {
+    pub fn is_active(&self, db: &rusqlite::Connection) -> Result<bool> {
+        active_room_key(db, &self.user_id, &self.signing_key, self.expires)
+            .map_err(|_| anyhow::anyhow!("could not verify account session"))
+    }
+}
+
+/// Validated account bearer ready for transactionally binding a room profile
+/// and deleting its hashed login record. Never retained in a room grant.
+pub struct RoomAccountClaim {
+    hash: [u8; 32],
+    link: RoomAccountSession,
+}
+impl RoomAccountClaim {
+    pub fn user_id(&self) -> &str {
+        &self.link.user_id
+    }
+
+    /// A new authenticated exchange can reuse this narrower room grant, but
+    /// cannot extend its lifetime or cross a key generation.
+    pub fn covers(&self, issued: &RoomAccountSession) -> bool {
+        self.link.user_id == issued.user_id
+            && self.link.signing_key == issued.signing_key
+            && self.link.expires >= issued.expires
+    }
+
+    /// Must be called inside the same SQLite write transaction as room binding.
+    pub fn exchange(self, db: &rusqlite::Transaction<'_>) -> Result<Option<RoomAccountSession>> {
+        match exchange_record(db, &self.hash) {
+            Ok((account, expires))
+                if account.user_id == self.link.user_id
+                    && account.signing_key == self.link.signing_key
+                    && expires == self.link.expires => {}
+            Ok(_) | Err(StoreError::Authentication) => return Ok(None),
+            Err(_) => anyhow::bail!("could not verify account exchange"),
+        }
+        match consume_exchange(db, &self.hash) {
+            Ok(()) => Ok(Some(self.link)),
+            Err(StoreError::Authentication) => Ok(None),
+            Err(_) => anyhow::bail!("could not consume account exchange"),
+        }
+    }
+}
+
+pub fn room_account_session(
+    db: &rusqlite::Connection,
+    token: &str,
+) -> Result<Option<RoomAccountClaim>> {
+    let Ok(hash) = token_hash(token) else {
+        return Ok(None);
+    };
+    match exchange_record(db, &hash) {
+        Ok((account, expires)) => Ok(Some(RoomAccountClaim {
+            hash,
+            link: RoomAccountSession {
+                user_id: account.user_id,
+                signing_key: account.signing_key,
+                expires,
+            },
+        })),
+        Err(StoreError::Authentication) => Ok(None),
+        Err(_) => anyhow::bail!("could not verify account session"),
+    }
+}
