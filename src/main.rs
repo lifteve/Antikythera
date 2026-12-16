@@ -8,6 +8,7 @@ mod objects;
 mod protocol;
 mod server;
 
+use antikythera::{account::AccountClient, account_protocol::room_grant_transcript};
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
 use eventsource_stream::Eventsource;
@@ -29,6 +30,9 @@ struct Cli {
     /// Relay base URL. Use HTTPS except for a loopback development server.
     #[arg(long, global = true, default_value = "http://127.0.0.1:7878")]
     relay: String,
+    /// Use this macOS Keychain account for approved v2 managed-room operations.
+    #[arg(long, global = true)]
+    account_slot: Option<String>,
     #[command(subcommand)]
     action: Action,
 }
@@ -151,9 +155,13 @@ enum AccountAdminAction {
 struct Relay {
     base: Url,
     http: Client,
+    account: Option<AccountClient>,
 }
 impl Relay {
     fn new(base: &str) -> Result<Self> {
+        Self::for_room(base, None)
+    }
+    fn for_room(base: &str, account_slot: Option<&str>) -> Result<Self> {
         let base = Url::parse(base)?;
         let loopback = matches!(base.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
         ensure!(
@@ -168,19 +176,56 @@ impl Relay {
                 && base.path() == "/",
             "relay must be a base URL with no credentials, path, query, or fragment"
         );
+        let account = account_slot
+            .map(|slot| AccountClient::new(base.as_str(), slot))
+            .transpose()?;
+        let http = Client::builder()
+            .connect_timeout(Duration::from_secs(8))
+            .read_timeout(Duration::from_secs(40))
+            .redirect(Policy::none());
+        let http = if account.is_some() {
+            http.no_proxy()
+        } else {
+            http
+        };
         Ok(Self {
             base,
-            http: Client::builder()
-                .connect_timeout(Duration::from_secs(8))
-                .read_timeout(Duration::from_secs(40))
-                .redirect(Policy::none())
-                .build()?,
+            http: http.build()?,
+            account,
         })
     }
+
+    fn managed(&self) -> bool {
+        self.account.is_some()
+    }
+
     fn endpoint(&self, p: &str) -> Result<Url> {
         Ok(self.base.join(p)?)
     }
     async fn session(&self, profile: &Profile) -> Result<Session> {
+        if let Some(account) = &self.account {
+            ensure!(
+                profile.dm_peer.is_none(),
+                "managed account mode only supports group rooms"
+            );
+            let room = profile.room()?;
+            let member = profile.member()?;
+            let session = account
+                .issue_room_session(|user_id, nonce| {
+                    let sig = profile
+                        .sign(&room_grant_transcript(&room, &member.id, &nonce, user_id)?)?;
+                    Ok(Auth {
+                        room,
+                        member,
+                        sig,
+                        nonce,
+                    })
+                })
+                .await?;
+            return Ok(Session {
+                token: session.token,
+            });
+        }
         let nonce: Nonce = decode(
             self.http
                 .post(self.endpoint("/v1/challenge")?)
@@ -323,6 +368,10 @@ async fn stream(
         match response {
             Ok(resp) if resp.status() == reqwest::StatusCode::UNAUTHORIZED => {
                 session = relay.session(p).await?;
+                epochs.clear();
+                if relay.managed() {
+                    retry = Duration::from_secs(1);
+                }
             }
             Ok(resp) if resp.status().is_success() => {
                 eprintln!("listening on {room} after {cursor}");
@@ -330,6 +379,10 @@ async fn stream(
                 loop {
                     match events.next().await {
                         Some(Ok(e)) if e.event == "message" => {
+                            ensure!(
+                                !relay.managed(),
+                                "managed group received an unexpected legacy message"
+                            );
                             let entry: Entry = serde_json::from_str(&e.data)?;
                             ensure!(entry.cursor.to_string() == e.id, "SSE cursor mismatch");
                             if entry.cursor <= cursor {
@@ -369,10 +422,21 @@ async fn stream(
                             }
                             let n = entry.group.epoch;
                             if !epochs.contains_key(&n) {
-                                let epoch = relay
-                                    .text_epoch(&session, Some(n))
-                                    .await?
-                                    .context("missing group epoch")?;
+                                let epoch = match relay.text_epoch(&session, Some(n)).await {
+                                    Err(error)
+                                        if relay.managed()
+                                            && error
+                                                .downcast_ref::<reqwest::Error>()
+                                                .and_then(reqwest::Error::status)
+                                                == Some(reqwest::StatusCode::UNAUTHORIZED) =>
+                                    {
+                                        session = relay.session(p).await?;
+                                        epochs.clear();
+                                        retry = Duration::from_secs(1);
+                                        break; // Re-read this unconsumed event from the same cursor.
+                                    }
+                                    result => result?.context("missing group epoch")?,
+                                };
                                 ensure!(epoch.number == n, "wrong group epoch");
                                 if epochs.len() >= 8 {
                                     epochs.pop_first();
@@ -410,6 +474,18 @@ async fn stream(
                             cursor = notice.cursor;
                             retry = Duration::from_secs(1);
                         }
+                        // A managed account rotation can revoke a live room grant.
+                        // Never refresh on a membership denial or fall back to v1.
+                        Some(Ok(e))
+                            if relay.managed()
+                                && e.event == "error"
+                                && e.data == "authentication failed" =>
+                        {
+                            session = relay.session(p).await?;
+                            epochs.clear();
+                            retry = Duration::from_secs(1);
+                            break;
+                        }
                         Some(Ok(e)) if e.event == "error" => bail!("relay SSE error: {}", e.data),
                         Some(Ok(_)) => {}
                         _ => break,
@@ -430,6 +506,23 @@ async fn stream(
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    let account_slot = cli.account_slot.as_deref();
+    ensure!(
+        account_slot.is_none()
+            || matches!(
+                &cli.action,
+                Action::Join { .. }
+                    | Action::Send { .. }
+                    | Action::Listen { .. }
+                    | Action::EpochCandidates { .. }
+                    | Action::EpochRotate { .. }
+                    | Action::Attach { .. }
+                    | Action::Download { .. }
+                    | Action::Members { .. }
+            ),
+        "--account-slot is only used with room member commands; use 'account --slot' for enrollment"
+    );
+    let room_relay = || Relay::for_room(&cli.relay, account_slot);
     match cli.action {
         Action::Account { slot, action } => account_cli::run(&cli.relay, &slot, action).await,
         Action::Contact { action } => contact_cli::run(action, &Relay::new(&cli.relay)?).await,
@@ -454,7 +547,7 @@ async fn main() -> Result<()> {
             let p = Profile::new(fs::read_to_string(invite)?.trim().to_string(), name)?;
             // Save first: if the network fails, the generated identity stays recoverable.
             write_secret(&dest, &serde_json::to_vec(&p)?)?;
-            Relay::new(&cli.relay)?.session(&p).await.with_context(|| {
+            room_relay()?.session(&p).await.with_context(|| {
                 format!(
                     "relay registration failed; retry with 'members --profile {}' when available",
                     dest.display()
@@ -478,7 +571,7 @@ async fn main() -> Result<()> {
                 .take((MAX_TEXT + 1) as u64)
                 .read_to_end(&mut data)?;
             std::str::from_utf8(&data).context("message must be UTF-8")?;
-            let relay = Relay::new(&cli.relay)?;
+            let relay = room_relay()?;
             let ses = relay.session(&p).await?;
             for attempt in 0..3 {
                 let epoch = if p.dm_peer.is_some() {
@@ -486,6 +579,10 @@ async fn main() -> Result<()> {
                 } else {
                     relay.text_epoch(&ses, None).await?
                 };
+                ensure!(
+                    !relay.managed() || epoch.is_some(),
+                    "managed group has no active room key; ask its owner to admit members"
+                );
                 let (id, message) = if let Some(epoch) = epoch {
                     let msg = group_text::GroupText::encrypt(&p, &epoch, &data)?;
                     (msg.id.clone(), serde_json::to_value(msg)?)
@@ -517,7 +614,7 @@ async fn main() -> Result<()> {
             limit,
         } => {
             stream(
-                &Relay::new(&cli.relay)?,
+                &room_relay()?,
                 &profile(&path)?,
                 room.as_deref(),
                 after,
@@ -526,25 +623,25 @@ async fn main() -> Result<()> {
             .await
         }
         Action::EpochCandidates { profile: path } => {
-            file_cli::candidates(&Relay::new(&cli.relay)?, &profile(&path)?).await
+            file_cli::candidates(&room_relay()?, &profile(&path)?).await
         }
         Action::EpochRotate {
             profile: path,
             member,
-        } => file_cli::rotate(&Relay::new(&cli.relay)?, &profile(&path)?, member).await,
+        } => file_cli::rotate(&room_relay()?, &profile(&path)?, member).await,
         Action::Attach {
             profile: path,
             file,
             resume,
-        } => file_cli::attach(&Relay::new(&cli.relay)?, &profile(&path)?, &file, &resume).await,
+        } => file_cli::attach(&room_relay()?, &profile(&path)?, &file, &resume).await,
         Action::Download {
             profile: path,
             id,
             output,
-        } => file_cli::download(&Relay::new(&cli.relay)?, &profile(&path)?, &id, &output).await,
+        } => file_cli::download(&room_relay()?, &profile(&path)?, &id, &output).await,
         Action::Members { profile: path } => {
             let p = profile(&path)?;
-            let relay = Relay::new(&cli.relay)?;
+            let relay = room_relay()?;
             let s = relay.session(&p).await?;
             let members: Vec<_> = relay
                 .members(&p, &s)

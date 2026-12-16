@@ -1,6 +1,18 @@
 use super::local::Local;
 use anyhow::Result;
 
+#[derive(Debug)]
+pub(super) struct Busy;
+
+// The managed room bridge can briefly wait for a concurrent rotation;
+// other lock failures are not mistaken for contention.
+impl std::fmt::Display for Busy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("another account key operation is active")
+    }
+}
+impl std::error::Error for Busy {}
+
 pub(super) trait Storage {
     type Guard;
     fn lock(&self) -> Result<Self::Guard>;
@@ -77,8 +89,13 @@ mod mac {
                 .mode(0o600)
                 .open(path)
                 .context("open account Keychain operation lock")?;
-            f.try_lock()
-                .context("another account key operation is active or the lock is unavailable")?;
+            match f.try_lock() {
+                Ok(()) => (),
+                Err(std::fs::TryLockError::WouldBlock) => return Err(Busy.into()),
+                Err(std::fs::TryLockError::Error(error)) => {
+                    return Err(error).context("account key operation lock is unavailable");
+                }
+            }
             Ok(f)
         }
 

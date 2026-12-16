@@ -9,7 +9,7 @@ mod storage;
 
 pub use crate::account_protocol::{Registration, RegistrationStatus};
 use anyhow::Result;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use {
     local::{Local, Seed},
     machine::Machine,
@@ -26,6 +26,13 @@ pub struct AccountInfo {
     /// Separate, local conversation key. Not currently used by the v2 server
     /// or an automatic replacement for existing v1 room profile keys.
     pub conversation_public_key: String,
+}
+
+/// A short-lived bearer for room operations, not an account bearer.
+/// Deliberately has no Debug or Serialize implementation.
+#[derive(Deserialize)]
+pub struct RoomSession {
+    pub token: String,
 }
 
 pub struct AccountClient {
@@ -56,6 +63,16 @@ impl AccountClient {
     /// Authenticate and verify `/v2/me`; safely resume a pending rotation.
     pub async fn login(&self) -> Result<AccountInfo> {
         self.agent.login().await
+    }
+
+    /// Use a freshly verified account to authorize a room session at the same
+    /// origin. `prove` receives the stable user ID and a fresh room nonce;
+    /// the account credential is never exposed to the caller.
+    pub async fn issue_room_session<P: Serialize>(
+        &self,
+        prove: impl FnOnce(&str, String) -> Result<P>,
+    ) -> Result<RoomSession> {
+        self.agent.issue_room_session(prove).await
     }
 
     pub async fn me(&self) -> Result<AccountInfo> {
