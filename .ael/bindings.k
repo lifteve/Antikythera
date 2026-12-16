@@ -163,3 +163,11 @@ impl.Bind(ref.invariant("managed_group_two_gates")) {
         impl.file("tests/v2_mcp_e2e.py", "Checks owner admission before reading/sending and denial after removal.")
     ]
 }
+
+impl.Bind(ref.component("terminal_observer")) {
+    owns = [impl.glob("src/terminal_log.rs")]
+    code = [impl.symbol("with_http", "src/terminal_log.rs", "Opts in to logging the registered route, method, status and timing only.")]
+}
+impl.Bind(ref.requirement("terminal_diagnostics")) {
+    verified_by = [impl.file("tests/v2_mcp_e2e.py", "Checks stdout milestones and excludes synthetic secrets, route values and plaintext.")]
+}

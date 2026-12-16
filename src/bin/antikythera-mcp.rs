@@ -3,6 +3,7 @@ mod bridge;
 #[path = "../mcp/config.rs"]
 mod config;
 
+use antikythera::terminal_log;
 use anyhow::Result;
 use axum::{
     Router,
@@ -32,6 +33,7 @@ struct RoomTools {
     config: Arc<config::Config>,
     slots: Arc<Semaphore>,
     tools: ToolRouter<Self>,
+    log_stdout: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -72,7 +74,20 @@ impl RoomTools {
             .map_err(|_| ErrorData::internal_error("connector busy; retry later", None))?;
         let (events, cursor) = bridge::read(&self.config, args.after, limit)
             .await
-            .map_err(|_| ErrorData::internal_error("room read failed", None))?;
+            .map_err(|_| {
+                terminal_log::emit(
+                    self.log_stdout,
+                    format_args!("mcp tool=messages_since outcome=error"),
+                );
+                ErrorData::internal_error("room read failed", None)
+            })?;
+        terminal_log::emit(
+            self.log_stdout,
+            format_args!(
+                "mcp tool=messages_since outcome=ok events={} cursor={cursor}",
+                events.len()
+            ),
+        );
         Ok(CallToolResult::structured(json!({
             "room": self.config.room, "cursor": cursor, "events": events
         })))
@@ -99,11 +114,19 @@ impl RoomTools {
             .try_acquire()
             .map_err(|_| ErrorData::internal_error("connector busy; retry later", None))?;
         let receipt = bridge::send(&self.config, &args.text).await.map_err(|_| {
+            terminal_log::emit(
+                self.log_stdout,
+                format_args!("mcp tool=send_message outcome=error"),
+            );
             ErrorData::internal_error(
                 "send failed or delivery is unknown; inspect room history before retrying",
                 None,
             )
         })?;
+        terminal_log::emit(
+            self.log_stdout,
+            format_args!("mcp tool=send_message outcome=ok"),
+        );
         Ok(CallToolResult::structured(json!({
             "room": self.config.room, "receipt": receipt
         })))
@@ -146,11 +169,14 @@ async fn authorize(
 async fn main() -> Result<()> {
     let args = config::Args::parse();
     let bind = args.bind;
+    let log_stdout = args.log_stdout;
     let config = Arc::new(config::Config::load(args)?);
+    let allow_send = config.allow_send;
     let mut tools = RoomTools {
         config: config.clone(),
         slots: Arc::new(Semaphore::new(4)),
         tools: RoomTools::tool_router(),
+        log_stdout,
     };
     if !config.allow_send {
         tools.tools.remove_route("send_message");
@@ -167,8 +193,17 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route_service("/mcp", service)
         .route_layer(middleware::from_fn_with_state(config, authorize));
+    let app = terminal_log::with_http(app, log_stdout, "mcp");
     let listener = tokio::net::TcpListener::bind(bind).await?;
-    eprintln!("Antikythera MCP listening on {}", listener.local_addr()?);
+    let addr = listener.local_addr()?;
+    if log_stdout {
+        terminal_log::emit(
+            true,
+            format_args!("mcp listening addr={addr} allow_send={allow_send}"),
+        );
+    } else {
+        eprintln!("Antikythera MCP listening on {addr}");
+    }
     axum::serve(listener, app).await?;
     Ok(())
 }

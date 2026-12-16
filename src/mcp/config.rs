@@ -33,6 +33,9 @@ pub struct Args {
     /// Opt in to exposing the send tool; read-only unless specified.
     #[arg(long)]
     pub allow_send: bool,
+    /// Trace MCP requests and tool outcomes to stdout without logging arguments or results.
+    #[arg(long)]
+    pub log_stdout: bool,
 }
 
 pub struct Config {

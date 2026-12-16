@@ -49,6 +49,13 @@
         }
       }
     },
+    "requirement.terminal_diagnostics": {
+      "verifier_files": {
+        "tests/v2_mcp_e2e.py": {
+          "content_hash": "b157df1adba649641d6d448b933444e722c5118d43fcc00cff7dcb33869465c3"
+        }
+      }
+    },
     "invariant.bound_ciphertext": {
       "verifier_symbols": {
         "crate::contact::tests::contact_signatures_pin_peer_request_and_room": {
@@ -81,10 +88,10 @@
     "invariant.managed_group_two_gates": {
       "verifier_files": {
         "src/managed_rooms_test.rs": {
-          "content_hash": "dc512c7999fd942b2c0159ee629da703cb90e6c072df344a64c5bb30ed2bfb54"
+          "content_hash": "d51bea881f7a344285278c43fe179470aa8e450d48116c4cdffbf16346f139a9"
         },
         "tests/v2_mcp_e2e.py": {
-          "content_hash": "91f605150bb61e838d14aa8fab4d082c34de401f0260e2477302709d8b754e26"
+          "content_hash": "b157df1adba649641d6d448b933444e722c5118d43fcc00cff7dcb33869465c3"
         }
       }
     },
@@ -113,6 +120,14 @@
       "verifier_files": {
         "src/account_server_test.rs": {
           "content_hash": "8bb027870866024e702e98802d025f11a745fd02f18e04ddecc220b4767a5b44"
+        }
+      }
+    },
+    "component.terminal_observer": {
+      "signatures": {
+        "crate::terminal_log::with_http": {
+          "file": "src/terminal_log.rs",
+          "signature_hash": "8d2dcea0563da8f13e01b2b3835d69055a8b7f035a0f026391285ee1031a0def"
         }
       }
     },
@@ -191,7 +206,7 @@
         },
         "crate::server::run_account_rooms": {
           "file": "src/server.rs",
-          "signature_hash": "4297aa1d9b491b30eec9dc761758c97634359b7449831bbfb6c148890d4cbac9"
+          "signature_hash": "17f634b1e10fd488e4ee6d06ee432e15cd15d854f64a4a13ae06aaf7bc13d069"
         },
         "crate::server::verify_account_link": {
           "file": "src/server.rs",
@@ -200,10 +215,10 @@
       },
       "verifier_files": {
         "src/managed_rooms_test.rs": {
-          "content_hash": "dc512c7999fd942b2c0159ee629da703cb90e6c072df344a64c5bb30ed2bfb54"
+          "content_hash": "d51bea881f7a344285278c43fe179470aa8e450d48116c4cdffbf16346f139a9"
         },
         "tests/v2_mcp_e2e.py": {
-          "content_hash": "91f605150bb61e838d14aa8fab4d082c34de401f0260e2477302709d8b754e26"
+          "content_hash": "b157df1adba649641d6d448b933444e722c5118d43fcc00cff7dcb33869465c3"
         }
       }
     },
@@ -219,7 +234,7 @@
         },
         "crate::server::run": {
           "file": "src/server.rs",
-          "signature_hash": "ca45d816c4cc057b8016d738830f67019e31118bf2e2b5060f540015274f03f0"
+          "signature_hash": "1576334a4993918f6b3f9c4b50e9880b9366b7f1064898cf4428c7935571f82b"
         }
       },
       "verifier_files": {

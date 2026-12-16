@@ -20,7 +20,7 @@ impl Fixture {
     async fn start(path: &Path) -> Result<Self> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let base = format!("http://{}", listener.local_addr()?);
-        let router = room_router(path, true)?;
+        let router = room_router(path, true, false)?;
         let task = tokio::spawn(async {
             axum::serve(listener, router).await.unwrap();
         });

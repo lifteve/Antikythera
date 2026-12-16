@@ -14,6 +14,7 @@ use antikythera::{
     account_protocol::room_grant_transcript,
     account_server::{RoomAccountSession, managed_account_routes, room_account_session},
     listener_db::{self, ListenerMode},
+    terminal_log,
 };
 use anyhow::{Context, ensure};
 use axum::{
@@ -52,6 +53,7 @@ struct Store {
     updates: broadcast::Sender<()>,
     objects: Option<crate::objects::Store>,
     managed: bool,
+    log_stdout: bool,
 }
 #[derive(Default)]
 struct AuthCache {
@@ -88,11 +90,15 @@ fn conflict() -> Error {
     )
 }
 
-pub async fn run(bind: SocketAddr, db: &Path) -> anyhow::Result<()> {
-    run_mode(bind, db, false).await
+pub async fn run(bind: SocketAddr, db: &Path, log_stdout: bool) -> anyhow::Result<()> {
+    run_mode(bind, db, false, log_stdout).await
 }
 
-pub async fn run_account_rooms(bind: SocketAddr, db: &Path) -> anyhow::Result<()> {
+pub async fn run_account_rooms(
+    bind: SocketAddr,
+    db: &Path,
+    log_stdout: bool,
+) -> anyhow::Result<()> {
     ensure!(
         bind.ip().is_loopback(),
         "managed room preview must bind to loopback; use a trusted HTTPS reverse proxy for remote access"
@@ -101,15 +107,29 @@ pub async fn run_account_rooms(bind: SocketAddr, db: &Path) -> anyhow::Result<()
         !db.as_os_str().is_empty() && db.as_os_str() != ":memory:",
         "managed room preview requires a shared SQLite file"
     );
-    run_mode(bind, db, true).await
+    run_mode(bind, db, true, log_stdout).await
 }
 
-async fn run_mode(bind: SocketAddr, path: &Path, managed: bool) -> anyhow::Result<()> {
-    let router = room_router(path, managed)?;
+async fn run_mode(
+    bind: SocketAddr,
+    path: &Path,
+    managed: bool,
+    log_stdout: bool,
+) -> anyhow::Result<()> {
+    let router = room_router(path, managed, log_stdout)?;
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .context("bind server address")?;
-    eprintln!("Antikythera listening on {}", listener.local_addr()?);
+    let addr = listener.local_addr()?;
+    if log_stdout {
+        let mode = if managed { "managed" } else { "legacy" };
+        terminal_log::emit(
+            true,
+            format_args!("relay listening addr={addr} mode={mode}"),
+        );
+    } else {
+        eprintln!("Antikythera listening on {addr}");
+    }
     axum::serve(listener, router)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
@@ -118,7 +138,7 @@ async fn run_mode(bind: SocketAddr, path: &Path, managed: bool) -> anyhow::Resul
     Ok(())
 }
 
-fn room_router(path: &Path, managed: bool) -> anyhow::Result<Router> {
+fn room_router(path: &Path, managed: bool, log_stdout: bool) -> anyhow::Result<Router> {
     listener_db::claim(
         path,
         if managed {
@@ -160,6 +180,7 @@ fn room_router(path: &Path, managed: bool) -> anyhow::Result<Router> {
         updates,
         objects: crate::objects::Store::from_env()?,
         managed,
+        log_stdout,
     }));
     let router = Router::new()
         .route("/health", get(|| async { "ok" }))
@@ -177,11 +198,12 @@ fn room_router(path: &Path, managed: bool) -> anyhow::Result<Router> {
         router.merge(contacts::routes())
     };
     let router = router.with_state(app);
-    Ok(if let Some(accounts) = account_router {
+    let router = if let Some(accounts) = account_router {
         router.merge(accounts)
     } else {
         router
-    })
+    };
+    Ok(terminal_log::with_http(router, log_stdout, "relay"))
 }
 async fn make_nonce(State(app): State<App>) -> Web<Json<Nonce>> {
     let mut a = app.0.auth.lock().map_err(db_err)?;
@@ -377,7 +399,7 @@ async fn send_message(
     Json(incoming): Json<IncomingText>,
 ) -> Web<Json<Posted>> {
     let g = auth(&app, &headers)?;
-    let cursor = {
+    let (cursor, is_new) = {
         let mut conn = app.0.db.lock().map_err(db_err)?;
         let db = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -459,8 +481,12 @@ async fn send_message(
             db.last_insert_rowid()
         };
         db.commit().map_err(db_err)?;
-        cursor
+        (cursor, written != 0)
     };
+    terminal_log::emit(
+        app.0.log_stdout,
+        format_args!("relay message_committed cursor={cursor} new={is_new}"),
+    );
     let _ = app.0.updates.send(());
     Ok(Json(Posted { cursor }))
 }
@@ -577,13 +603,18 @@ async fn feed_for(
     }
     let mut updates = app.0.updates.subscribe();
     let stream = async_stream::stream! {
+        terminal_log::emit(app.0.log_stdout, format_args!("relay sse_open after={cursor}"));
+        let _close = SseClose(app.0.log_stdout);
         while Instant::now()<g.expires {
             match read_batch(&app,&g,cursor) {
                 Ok((end,rows)) if end>cursor => {
                     cursor=end;
                     for entry in rows {
                         match Event::default().event(entry.event_type()).id(entry.cursor().to_string()).json_data(&entry) {
-                            Ok(event)=>yield Ok::<Event,Infallible>(event),
+                            Ok(event)=>{
+                                terminal_log::emit(app.0.log_stdout, format_args!("relay sse_emit cursor={}", entry.cursor()));
+                                yield Ok::<Event,Infallible>(event);
+                            }
                             Err(_)=>{yield Ok(Event::default().event("error").data("encode error"));return;}
                         }
                     }
@@ -600,6 +631,14 @@ async fn feed_for(
         ],
         Sse::new(stream).keep_alive(KeepAlive::default()),
     ))
+}
+
+struct SseClose(bool);
+
+impl Drop for SseClose {
+    fn drop(&mut self) {
+        terminal_log::emit(self.0, format_args!("relay sse_close"));
+    }
 }
 
 fn check_feed_room(room: Option<&str>, grant: &Grant) -> Web<()> {

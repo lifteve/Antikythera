@@ -193,6 +193,10 @@ async fn rotate(State(app): State<App>, head: HeaderMap, Json(e): Json<Epoch>) -
         .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
     }
+    terminal_log::emit(
+        app.0.log_stdout,
+        format_args!("relay room_epoch_committed epoch={}", e.number),
+    );
     let _ = app.0.updates.send(());
     Ok(Json(e))
 }

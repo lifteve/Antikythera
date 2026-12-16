@@ -28,7 +28,7 @@ ael.Component("relay") {
     title = "Relay and persistence"
     parent = ref.component("antikythera")
     statement = "The relay admits identities, commits room changes and encrypted rows to SQLite, and rechecks privileges at each event batch."
-    uses = [ref.component("protocol_codec"), ref.component("object_transport"), ref.component("account_service")]
+    uses = [ref.component("protocol_codec"), ref.component("object_transport"), ref.component("account_service"), ref.component("terminal_observer")]
     implements = [ref.interface("relay_api"), ref.interface("room_events"), ref.interface("attachment_control"), ref.interface("managed_group_access")]
     satisfies = [ref.requirement("secret_room_admission"), ref.requirement("epoch_group_text"), ref.requirement("approved_direct_text"), ref.requirement("room_scoped_replay"), ref.requirement("direct_attachment_objects")]
     preserves = [ref.invariant("session_room_binding"), ref.invariant("epoch_membership"), ref.invariant("private_attachment_bulk"), ref.invariant("managed_group_two_gates")]
@@ -220,7 +220,7 @@ ael.Component("account_service") {
     title = "Approved account service"
     parent = ref.component("antikythera")
     statement = "A dedicated Axum listener composes account routes; SQLite persists approvals, active signing keys and hashes of account session tokens."
-    uses = [ref.component("account_wire")]
+    uses = [ref.component("account_wire"), ref.component("terminal_observer")]
     implements = [ref.interface("account_api")]
     satisfies = [ref.requirement("operator_approved_enrollment")]
     preserves = [ref.invariant("stable_account_key_rotation")]
@@ -269,7 +269,7 @@ ael.Component("mcp_bridge") {
     title = "Room-scoped Agent bridge"
     parent = ref.component("antikythera")
     statement = "The optional Streamable HTTP binary exposes bounded v1 room operations via the standard CLI, runs on loopback, and treats decrypted messages as local tool data."
-    uses = [ref.component("client")]
+    uses = [ref.component("client"), ref.component("terminal_observer")]
     implements = [ref.interface("agent_mcp")]
     satisfies = [ref.requirement("agent_room_boundary")]
 }
@@ -304,4 +304,17 @@ ael.Interface("managed_group_access") {
     statement = "A signed connection proves the room profile and exchanges an account bearer once for a separately scoped room grant. The owner admits candidates with a group epoch rotation."
     description = "Managed grants last at most 120 seconds and reuse does not extend expiry. Each room request and replay batch rechecks the active account signing key. Listener modes use separate SQLite databases. No automatic import from a legacy room or separately enrolled account-only database."
     preserves = [ref.invariant("managed_group_two_gates"), ref.invariant("epoch_membership")]
+}
+
+ael.Component("terminal_observer") {
+    title = "Listener diagnostics"
+    parent = ref.component("antikythera")
+    statement = "Shared stdout formatting and HTTP outcome middleware do not participate in authorization or persistence."
+    satisfies = [ref.requirement("terminal_diagnostics")]
+}
+
+ael.Requirement("terminal_diagnostics") {
+    title = "Opt-in terminal diagnostics exclude request data"
+    statement = "With --log-stdout, listeners report their startup and HTTP outcome using registered route templates. The room relay reports committed messages and SSE activity; the Agent bridge reports room tool outcomes."
+    description = "Do not log actual URL paths, query strings, headers, credentials, identity labels, message text or ciphertext. Numeric cursors are allowed; an SSE emission records server activity, not client receipt."
 }

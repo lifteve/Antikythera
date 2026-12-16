@@ -56,6 +56,9 @@ enum Action {
         bind: SocketAddr,
         #[arg(long, default_value = "antikythera.sqlite")]
         db: PathBuf,
+        /// Trace HTTP and room events to stdout without logging message contents or credentials.
+        #[arg(long)]
+        log_stdout: bool,
     },
     /// Run the isolated approved-account API (not the legacy chat relay).
     ServeAccount {
@@ -63,6 +66,9 @@ enum Action {
         bind: SocketAddr,
         #[arg(long, default_value = "antikythera-accounts.sqlite")]
         db: PathBuf,
+        /// Trace account HTTP requests to stdout without logging credentials.
+        #[arg(long)]
+        log_stdout: bool,
     },
     /// Run account enrollment and owner-approved group rooms on one listener.
     ServeAccountRooms {
@@ -70,6 +76,9 @@ enum Action {
         bind: SocketAddr,
         #[arg(long, default_value = "antikythera-account-rooms.sqlite")]
         db: PathBuf,
+        /// Trace HTTP and room events to stdout without logging message contents or credentials.
+        #[arg(long)]
+        log_stdout: bool,
     },
     /// Manage account enrollment locally without exposing an HTTP admin API.
     AccountAdmin {
@@ -533,9 +542,21 @@ async fn main() -> Result<()> {
     match cli.action {
         Action::Account { slot, action } => account_cli::run(&cli.relay, &slot, action).await,
         Action::Contact { action } => contact_cli::run(action, &Relay::new(&cli.relay)?).await,
-        Action::Serve { bind, db } => server::run(bind, &db).await,
-        Action::ServeAccountRooms { bind, db } => server::run_account_rooms(bind, &db).await,
-        Action::ServeAccount { bind, db } => antikythera::account_server::run(bind, &db).await,
+        Action::Serve {
+            bind,
+            db,
+            log_stdout,
+        } => server::run(bind, &db, log_stdout).await,
+        Action::ServeAccountRooms {
+            bind,
+            db,
+            log_stdout,
+        } => server::run_account_rooms(bind, &db, log_stdout).await,
+        Action::ServeAccount {
+            bind,
+            db,
+            log_stdout,
+        } => antikythera::account_server::run_with_logs(bind, &db, log_stdout).await,
         Action::AccountAdmin { action } => match action {
             AccountAdminAction::Approve {
                 db,

@@ -63,7 +63,13 @@ target/debug/antikythera-mcp --cli target/debug/antikythera \
   --profile "$PROFILE" --room "$ROOM_ID" --token-file "$MCP_TOKEN_FILE"
 ```
 
-接続先は `http://127.0.0.1:7880/mcp`（Streamable HTTP、Bearer認証）。既定は読み取り専用で、送信が必要な場合だけ `--allow-send`。MCPクライアントには復号済みの本文が渡ります。この試作はループバック限定で、ChatGPT・Claudeなどの実機接続やOAuth・外部公開は未検証です。
+接続先は `http://127.0.0.1:7880/mcp`（Streamable HTTP、Bearer認証）。既定は読み取り専用で、送信が必要な場合だけ `--allow-send`。MCPクライアントには復号済みの本文が渡ります。この試作はループバック限定です。Mac版ChatGPT同梱のローカルCodexホストでMCPの送受信を検証済みですが、アプリ画面からの操作、Claude、OAuth、外部公開は未検証です。
+
+### ターミナルで接続と送受信を追う
+
+管理グループのリレーは `target/debug/antikythera serve-account-rooms --db managed.sqlite --log-stdout` で起動し、MCPアダプターの起動コマンドにも `--log-stdout` を付けます。標準出力にHTTPのルート名とステータス、メッセージの保存とSSE配信のカーソル、MCPツールの結果が出ます。登録を許可する操作そのものは別ターミナルの `account-admin approve` で行い、リレー側では承認後のログイン成功を確認できます。SSEの出力はサーバー側の送出で、受信の確認はクライアント側で行います。
+
+先に一連の動きを自動で見るなら、Macで `cargo build --locked --features mcp` の後に `python3 tests/v2_mcp_e2e.py --show-logs` を実行します。一時DBとテスト専用のKeychain項目を使い、アプリの設定は変更しません。ログにメッセージ本文や鍵・トークン、実際のURLパスやクエリは出しません。
 
 ## ローカル導入
 
