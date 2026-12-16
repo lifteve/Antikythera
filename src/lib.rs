@@ -1,4 +1,5 @@
-//! Public account protocol and account-only server entry points.
+//! Reusable Antikythera account client, control-plane server and wire types.
+pub mod account;
 pub mod account_protocol;
 pub mod account_server;
 mod account_store;

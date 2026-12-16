@@ -1,3 +1,4 @@
+mod account_cli;
 mod attachment;
 mod contact;
 mod contact_cli;
@@ -33,6 +34,13 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Manage a macOS Keychain identity against the separate v2 account relay.
+    Account {
+        #[arg(long, default_value = "default", global = true)]
+        slot: String,
+        #[command(subcommand)]
+        action: account_cli::AccountAction,
+    },
     /// Open contact requests and approve or connect a two-person room.
     Contact {
         #[command(subcommand)]
@@ -420,6 +428,7 @@ async fn stream(
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.action {
+        Action::Account { slot, action } => account_cli::run(&cli.relay, &slot, action).await,
         Action::Contact { action } => contact_cli::run(action, &Relay::new(&cli.relay)?).await,
         Action::Serve { bind, db } => server::run(bind, &db).await,
         Action::ServeAccount { bind, db } => antikythera::account_server::run(bind, &db).await,
