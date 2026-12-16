@@ -1,0 +1,105 @@
+import ael.impl
+import ael.ref
+
+impl.Bind(ref.component("client")) {
+    owns = [impl.glob("src/main.rs"), impl.glob("src/contact_cli.rs"), impl.glob("src/file_cli.rs")]
+}
+impl.Bind(ref.component("protocol_codec")) {
+    owns = [impl.glob("src/protocol.rs"), impl.glob("src/group_text.rs"), impl.glob("src/contact.rs"), impl.glob("src/attachment.rs")]
+}
+impl.Bind(ref.component("relay")) {
+    owns = [impl.glob("src/server.rs"), impl.glob("src/contact_api.rs"), impl.glob("src/file_api.rs")]
+}
+impl.Bind(ref.component("object_transport")) {
+    owns = [impl.glob("src/objects.rs")]
+}
+
+impl.Bind(ref.interface("room_events")) {
+    code = [
+        impl.symbol("feed_for", "src/server.rs", "Binds the URL room to the authenticated grant before subscription."),
+        impl.symbol("read_batch", "src/server.rs", "Filters committed events by current and historical eligibility."),
+    ]
+    verified_by = [
+        impl.file("tests/contact_e2e.py", "Approved direct clients send and subscribe through the explicitly selected room."),
+        impl.file("tests/group_text_e2e.py", "New and removed members receive only eligible group events; old eligible ciphertext still replays."),
+    ]
+}
+impl.Bind(ref.requirement("secret_room_admission")) {
+    verified_by = [
+        impl.symbol("tests::protocol_round_trip_and_tamper", "src/protocol.rs", "rejects bound-key, member-label, room and authentication-challenge changes."),
+        impl.file("tests/cli_e2e.py", "Checks authenticated CLI enrollment and authenticated in-room replay against the running relay."),
+    ]
+}
+impl.Bind(ref.requirement("epoch_group_text")) {
+    verified_by = [impl.file("tests/group_text_e2e.py", "Inspects single stored ciphertext and checks HTTP 409 followed by re-encryption after rotation.")]
+}
+impl.Bind(ref.requirement("approved_direct_text")) {
+    verified_by = [impl.file("tests/contact_e2e.py", "Exercises pending rejection, both-party approval, two-client sending and third-party denial.")]
+}
+impl.Bind(ref.requirement("direct_attachment_objects")) {
+    verified_by = [impl.file("tests/attachments_e2e.py", "Checks S3 SigV4, interrupted resume, epoch race, corruption, and no plaintext filenames or bytes in SQLite.")]
+}
+impl.Bind(ref.invariant("session_room_binding")) {
+    verified_by = [
+        impl.symbol("feed_tests::explicit_room_is_narrower_than_a_room_grant", "src/server.rs", "Checks room matching and mismatch rejection."),
+        impl.file("tests/contact_e2e.py", "Exercises stolen invite denial without one of the two approved identities."),
+    ]
+}
+impl.Bind(ref.invariant("bound_ciphertext")) {
+    verified_by = [
+        impl.symbol("tests::protocol_round_trip_and_tamper", "src/protocol.rs", "checks signatures, recipients and modified encrypted content."),
+        impl.symbol("tests::group_ciphertext_epoch_and_tamper", "src/group_text.rs", "checks fresh nonces and rejects changed epoch, sender and ciphertext."),
+        impl.symbol("tests::contact_signatures_pin_peer_request_and_room", "src/contact.rs", "checks contact commands and approvals."),
+    ]
+}
+impl.Bind(ref.invariant("epoch_membership")) {
+    verified_by = [
+        impl.file("tests/group_text_e2e.py", "Checks active text access, denial after removal and newcomer history isolation."),
+        impl.file("tests/attachments_e2e.py", "Checks both current and publication-epoch access, including rotation during finalization."),
+    ]
+}
+impl.Bind(ref.invariant("private_attachment_bulk")) {
+    verified_by = [impl.file("tests/attachments_e2e.py", "Independent S3 fixture asserts relay bearer absence on object requests and ciphertext-only persistence.")]
+}
+
+impl.Bind(ref.component("relay").operation("admit_room")) {
+    code = [
+        impl.symbol("register", "src/server.rs", "Validates membership proof, challenge signature and direct-room restrictions before issuing a grant."),
+        impl.symbol("consume_nonce", "src/server.rs", "Consumes the one-use challenge and rejects expiry or replay."),
+    ]
+}
+impl.Bind(ref.component("relay").operation("append_text")) {
+    code = [impl.symbol("send_message", "src/server.rs", "Validates the envelope against current room state under the insertion mutex.")]
+}
+impl.Bind(ref.component("relay").operation("approve_contact")) {
+    code = [
+        impl.symbol("accept", "src/contact_api.rs", "Verifies the authorized recipient approves the exact request."),
+        impl.symbol("require_room_join", "src/contact_api.rs", "Denies unapproved and third-party direct room registration."),
+    ]
+}
+impl.Bind(ref.component("relay").operation("publish_attachment")) {
+    code = [impl.symbol("publish", "src/file_api.rs", "Checks stored chunks and revalidates the epoch inside the transaction.")]
+}
+
+impl.Bind(ref.interface("relay_api")) {
+    code = [
+        impl.symbol("run", "src/server.rs", "Registers the version-one room API routes."),
+        impl.symbol("call", "src/contact_api.rs", "Authenticates contact commands without reusing a room bearer."),
+        impl.symbol("historical_epoch", "src/file_api.rs", "Enforces current and historical eligibility before issuing sealed epoch data."),
+    ]
+    verified_by = [
+        impl.file("tests/cli_e2e.py", "Covers enrollment, room separation and durable replay through the standard CLI."),
+        impl.file("tests/contact_e2e.py", "Covers signed contacts, approved direct send, and denial of pending or third-party room joins."),
+        impl.file("tests/group_text_e2e.py", "Covers stale epoch, active membership and historical event visibility."),
+    ]
+}
+impl.Bind(ref.interface("attachment_control")) {
+    code = [
+        impl.symbol("upload_url", "src/file_api.rs", "Checks uploader grant and returns an object PUT URL, not an upload proxy."),
+        impl.symbol("download_url", "src/file_api.rs", "Checks current and publishing epoch membership before issuing a GET URL."),
+    ]
+    verified_by = [impl.file("tests/attachments_e2e.py", "Exercises resume, direct presigned transfer, publication race and current/historical download gating.")]
+}
+impl.Bind(ref.component("relay").operation("issue_challenge")) {
+    code = [impl.symbol("make_nonce", "src/server.rs", "Issues and caches an expiring one-use challenge.")]
+}

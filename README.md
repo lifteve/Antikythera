@@ -4,6 +4,19 @@
 
 **未監査のMVPです。機密情報や本番環境では使用しないでください。**
 
+## プロトコル仕様
+
+仕様の正本は [AEL 定義](.ael/system.k) です。[実装・検証との対応](.ael/bindings.k) を併せて管理します。
+Markdown は API 連携や運用の補助資料です。仕様を変更するときは、AEL とコード・テストを同じ変更に含めます。
+
+```sh
+ael --no-daemon map
+ael --no-daemon check --strict
+```
+
+AEL 定義や参照を変更したら `ael --no-daemon lock` でロックを更新し、
+`ael --no-daemon check --yes --strict` で確認します。AEL の参照解決はテストの実行自体を意味しません。
+
 ## ローカル導入
 
 [SQLite + S3互換ストレージのセットアップ](docs/local-development.md)で、Composeの非公開バケットを自動作成し、2クライアントで添付を試せます。外部のR2アカウントは不要です。

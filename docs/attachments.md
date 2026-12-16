@@ -1,5 +1,7 @@
 # File attachments and room key epochs (v1)
 
+See [the AEL definitions](../.ael/system.k) for the authoritative protocol; this guide describes integration and storage operation.
+
 This is a prototype, not an audited messaging protocol. It follows Secret File's
 independent 10 MiB objects and encrypted manifest, but uses Antikythera's room
 membership and keys rather than the browser's P-256 identity and 1:1 wrap.
