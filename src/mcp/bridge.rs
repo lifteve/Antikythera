@@ -18,7 +18,7 @@ fn command(config: &Config, action: &str) -> Command {
     if let Some(slot) = &config.account_slot {
         // The profile and slot are operator configuration. The CLI opens Keychain
         // and authenticates directly; MCP never receives the account credential.
-        command.arg("--account-slot").arg(slot);
+        command.arg(format!("--account-slot={slot}"));
     }
     command
         .arg(action)
@@ -141,13 +141,12 @@ mod tests {
         };
         let legacy = command(&config, "listen");
         assert!(!legacy.as_std().get_args().any(|s| s == "--account-slot"));
-        config.account_slot = Some("synthetic_slot".into());
+        config.account_slot = Some("-synthetic_slot".into());
         let approved = command(&config, "listen");
         let mut args = approved.as_std().get_args();
         assert_eq!(args.next().unwrap(), "--relay");
         assert_eq!(args.next().unwrap(), config.relay.as_str());
-        assert_eq!(args.next().unwrap(), "--account-slot");
-        assert_eq!(args.next().unwrap(), "synthetic_slot");
+        assert_eq!(args.next().unwrap(), "--account-slot=-synthetic_slot");
         assert_eq!(args.next().unwrap(), "listen");
         assert_eq!(approved.as_std().get_envs().count(), 0);
     }
