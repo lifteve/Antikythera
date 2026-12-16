@@ -14,10 +14,13 @@ const SEND_WINDOW: Duration = Duration::from_secs(12);
 
 fn command(config: &Config, action: &str) -> Command {
     let mut command = Command::new(&config.cli);
+    command.env_clear().arg("--relay").arg(&config.relay);
+    if let Some(slot) = &config.account_slot {
+        // The profile and slot are operator configuration. The CLI opens Keychain
+        // and authenticates directly; MCP never receives the account credential.
+        command.arg("--account-slot").arg(slot);
+    }
     command
-        .env_clear()
-        .arg("--relay")
-        .arg(&config.relay)
         .arg(action)
         .arg("--profile")
         .arg(&config.profile)
@@ -119,4 +122,33 @@ pub async fn send(config: &Config, text: &str) -> Result<Value> {
         Ok(serde_json::json!({"message_id": id, "cursor": cursor}))
     })
     .await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approved_slot_is_only_an_operator_set_cli_label() {
+        let mut config = Config {
+            relay: "http://127.0.0.1:7879".into(),
+            cli: "/trusted/antikythera".into(),
+            profile: "/trusted/agent.json".into(),
+            account_slot: None,
+            room: "01".repeat(32),
+            allow_send: false,
+            digest: [0; 32],
+        };
+        let legacy = command(&config, "listen");
+        assert!(!legacy.as_std().get_args().any(|s| s == "--account-slot"));
+        config.account_slot = Some("synthetic_slot".into());
+        let approved = command(&config, "listen");
+        let mut args = approved.as_std().get_args();
+        assert_eq!(args.next().unwrap(), "--relay");
+        assert_eq!(args.next().unwrap(), config.relay.as_str());
+        assert_eq!(args.next().unwrap(), "--account-slot");
+        assert_eq!(args.next().unwrap(), "synthetic_slot");
+        assert_eq!(args.next().unwrap(), "listen");
+        assert_eq!(approved.as_std().get_envs().count(), 0);
+    }
 }
