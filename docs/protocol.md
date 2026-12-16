@@ -9,7 +9,8 @@ Use the standard CLI unless implementing the versioned encrypted-envelope format
 | POST /v1/session | Register the member proof and exchange/signing keys, and authenticate the nonce signature |
 | GET /v1/roster | Fetch the authenticated room's member proofs/public keys |
 | POST /v1/messages | Append a signed, per-recipient encrypted envelope. Persist before notice |
-| GET /v1/events | SSE ciphertext replay and tail. Supports Last-Event-ID or after cursor |
+| GET /v1/events | SSE ciphertext replay and tail for the authenticated room. Supports Last-Event-ID or after cursor |
+| GET /v1/rooms/{room}/events | Explicit room SSE; the same room-scoped bearer token is required |
 
 Session credentials are sent as `Authorization: Bearer ...`, never in query strings. SSE events carry monotonic SQLite IDs and are scoped to the authenticated room; ID sequences are not necessarily contiguous in one room. On replay, consumers should deduplicate by signed message ID and preserve a durable cursor only after consuming the event. Keepalive comments are not message events.
 
@@ -33,3 +34,10 @@ The prototype trusts the relay to report the active epoch. Clients do not
 durably pin activation: a malicious relay can claim that a room is still in
 legacy mode and cause pairwise encryption rather than epoch encryption. An
 honest relay rejects such writes once a room activates an epoch.
+
+For an Agent listening to several rooms, start one `listen --profile <file>
+--room <room-id> --after <cursor>` process per authorized room. Use the room ID
+shown by `join`; it is not the secret invitation. The selected room must match
+the profile and server grant. Keep a separate cursor for each relay, room and
+profile identity. The short form without `--room` still listens to the
+profile's room.

@@ -8,7 +8,7 @@ use crate::{
 use anyhow::Context;
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Query, State},
+    extract::{DefaultBodyLimit, Path as RoutePath, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{
         IntoResponse, Response, Sse,
@@ -106,6 +106,7 @@ pub async fn run(bind: SocketAddr, db: &Path) -> anyhow::Result<()> {
         .route("/v1/roster", get(roster))
         .route("/v1/messages", post(send_message))
         .route("/v1/events", get(feed))
+        .route("/v1/rooms/{room}/events", get(room_feed))
         .merge(file::routes())
         .layer(DefaultBodyLimit::max(192 * 1024))
         .with_state(app);
@@ -389,7 +390,24 @@ async fn feed(
     headers: HeaderMap,
     Query(q): Query<Feed>,
 ) -> Web<impl IntoResponse> {
+    feed_for(app, headers, q, None).await
+}
+async fn room_feed(
+    State(app): State<App>,
+    RoutePath(room): RoutePath<String>,
+    headers: HeaderMap,
+    Query(q): Query<Feed>,
+) -> Web<impl IntoResponse> {
+    feed_for(app, headers, q, Some(room)).await
+}
+async fn feed_for(
+    app: App,
+    headers: HeaderMap,
+    q: Feed,
+    requested_room: Option<String>,
+) -> Web<impl IntoResponse> {
     let g = auth(&app, &headers)?;
+    check_feed_room(requested_room.as_deref(), &g)?;
     let mut cursor = if let Some(h) = headers.get("last-event-id") {
         h.to_str()
             .ok()
@@ -430,4 +448,44 @@ async fn feed(
         ],
         Sse::new(stream).keep_alive(KeepAlive::default()),
     ))
+}
+
+fn check_feed_room(room: Option<&str>, grant: &Grant) -> Web<()> {
+    if let Some(room) = room {
+        bytes::<32>(room).map_err(|_| Error(StatusCode::BAD_REQUEST, "invalid room id"))?;
+        if room != grant.room {
+            return Err(Error(
+                StatusCode::FORBIDDEN,
+                "token does not grant access to this room",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod feed_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_room_is_narrower_than_a_room_grant() {
+        let grant = Grant {
+            room: "ab".repeat(32),
+            member: "01".repeat(32),
+            expires: Instant::now() + SESSION_TTL,
+        };
+        assert!(check_feed_room(None, &grant).is_ok());
+        assert!(check_feed_room(Some(&grant.room), &grant).is_ok());
+        assert_eq!(
+            check_feed_room(Some(&"cd".repeat(32)), &grant)
+                .err()
+                .unwrap()
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            check_feed_room(Some("anything"), &grant).err().unwrap().0,
+            StatusCode::BAD_REQUEST
+        );
+    }
 }

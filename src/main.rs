@@ -61,6 +61,9 @@ enum Action {
     Listen {
         #[arg(long)]
         profile: PathBuf,
+        /// Explicit room ID; must match the profile.
+        #[arg(long)]
+        room: Option<String>,
         #[arg(long, default_value_t = 0)]
         after: i64,
         /// Stop after this many messages addressed to this profile.
@@ -235,20 +238,34 @@ fn print_json(data: &impl serde::Serialize) -> Result<()> {
     w.flush()?;
     Ok(())
 }
-async fn stream(relay: &Relay, p: &Profile, mut cursor: i64, limit: Option<usize>) -> Result<()> {
+async fn stream(
+    relay: &Relay,
+    p: &Profile,
+    selected_room: Option<&str>,
+    mut cursor: i64,
+    limit: Option<usize>,
+) -> Result<()> {
     ensure!(cursor >= 0, "cursor must be nonnegative");
+    let room = p.room()?;
+    if let Some(selected) = selected_room {
+        let _: [u8; 32] = bytes(selected)?;
+        ensure!(selected == room, "selected room does not match the profile");
+    }
+    let endpoint = match selected_room {
+        Some(_) => relay.endpoint(&format!("/v1/rooms/{room}/events"))?,
+        None => relay.endpoint("/v1/events")?,
+    };
     if limit == Some(0) {
         return Ok(());
     }
     let mut count = 0;
-    let room = p.room()?;
     let mut session = relay.session(p).await?;
     let mut retry = Duration::from_secs(1);
     let mut epochs = std::collections::BTreeMap::<i64, attachment::Epoch>::new();
     loop {
         let response = relay
             .http
-            .get(relay.endpoint("/v1/events")?)
+            .get(endpoint.clone())
             .bearer_auth(&session.token)
             .header("last-event-id", cursor.to_string())
             .send()
@@ -401,9 +418,19 @@ async fn main() -> Result<()> {
         }
         Action::Listen {
             profile: path,
+            room,
             after,
             limit,
-        } => stream(&Relay::new(&cli.relay)?, &profile(&path)?, after, limit).await,
+        } => {
+            stream(
+                &Relay::new(&cli.relay)?,
+                &profile(&path)?,
+                room.as_deref(),
+                after,
+                limit,
+            )
+            .await
+        }
         Action::EpochCandidates { profile: path } => {
             file_cli::candidates(&Relay::new(&cli.relay)?, &profile(&path)?).await
         }
