@@ -1,6 +1,6 @@
 use super::{
     AccountInfo, Local, RelayOps, Seed, Storage,
-    relay::{Authenticated, canonical_hex},
+    relay::{Authenticated, Http, canonical_hex},
 };
 use crate::account_protocol::{Account, Registration, RegistrationStatus};
 use anyhow::{Context, Result, ensure};
@@ -66,6 +66,13 @@ impl<S: Storage, T: RelayOps> Machine<S, T> {
 
     pub async fn login(&self) -> Result<AccountInfo> {
         let _guard = self.storage.lock()?;
+        let (local, live) = self.authenticate_locked().await?;
+        Ok(public_info(live.account, &local))
+    }
+
+    // Callers hold the account operation lock until they stop using the
+    // verified session (including across the managed room handshake).
+    async fn authenticate_locked(&self) -> Result<(Local, Authenticated)> {
         let mut local = self.load()?;
         if local.pending_auth.is_some() {
             return self.reconcile_rotation(local, None).await;
@@ -90,14 +97,15 @@ impl<S: Storage, T: RelayOps> Machine<S, T> {
             local.user_id = Some(live.account.user_id.clone());
             self.storage.save(&local)?;
         }
-        Ok(public_info(live.account, &local))
+        Ok((local, live))
     }
 
     pub async fn rotate(&self) -> Result<AccountInfo> {
         let _guard = self.storage.lock()?;
         let mut local = self.load()?;
         if local.pending_auth.is_some() {
-            return self.reconcile_rotation(local, None).await;
+            let (local, live) = self.reconcile_rotation(local, None).await?;
+            return Ok(public_info(live.account, &local));
         }
         // Rotation requires an already established server identity and current
         // authentication with the old key; no recovery using a seed alone.
@@ -115,14 +123,15 @@ impl<S: Storage, T: RelayOps> Machine<S, T> {
         // Persist both keys before interacting with the relay. Finalization
         // replaces only the authentication seed, not the conversation seed.
         self.storage.save(&local)?;
-        self.reconcile_rotation(local, Some(current)).await
+        let (local, live) = self.reconcile_rotation(local, Some(current)).await?;
+        Ok(public_info(live.account, &local))
     }
 
     async fn reconcile_rotation(
         &self,
         local: Local,
         known_current: Option<Authenticated>,
-    ) -> Result<AccountInfo> {
+    ) -> Result<(Local, Authenticated)> {
         let expected = local
             .user_id
             .as_deref()
@@ -134,7 +143,7 @@ impl<S: Storage, T: RelayOps> Machine<S, T> {
 
         if let Some(live) = self.relay.authenticate(next).await? {
             check_identity(&live.account, next, Some(expected))?;
-            return self.finish_rotation(local, live.account);
+            return self.finish_rotation(local, live);
         }
         let current = match known_current {
             Some(auth) => auth,
@@ -153,7 +162,7 @@ impl<S: Storage, T: RelayOps> Machine<S, T> {
         match self.relay.authenticate(next).await {
             Ok(Some(live)) => {
                 check_identity(&live.account, next, Some(expected))?;
-                self.finish_rotation(local, live.account)
+                self.finish_rotation(local, live)
             }
             Ok(None) => {
                 acknowledgement.context("rotation remains pending with both keys saved")?;
@@ -167,13 +176,43 @@ impl<S: Storage, T: RelayOps> Machine<S, T> {
         }
     }
 
-    fn finish_rotation(&self, mut local: Local, account: Account) -> Result<AccountInfo> {
+    fn finish_rotation(
+        &self,
+        mut local: Local,
+        live: Authenticated,
+    ) -> Result<(Local, Authenticated)> {
         local.auth = local
             .pending_auth
             .take()
             .context("no staged authentication key")?;
         self.storage.save(&local)?;
-        Ok(public_info(account, &local))
+        Ok((local, live))
+    }
+}
+
+impl<S: Storage> Machine<S, Http> {
+    pub async fn issue_room_session<P: serde::Serialize>(
+        &self,
+        prove: impl FnOnce(&str, String) -> Result<P>,
+    ) -> Result<super::RoomSession> {
+        // A listening process may wake as rotation invalidates its room
+        // grant while the rotating process still holds the Keychain lock.
+        let wait = std::time::Duration::from_millis(250);
+        let until = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        let _guard = loop {
+            match self.storage.lock() {
+                Ok(guard) => break guard,
+                Err(error)
+                    if error.is::<super::storage::Busy>()
+                        && tokio::time::Instant::now() < until =>
+                {
+                    tokio::time::sleep(wait).await;
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        let (_, live) = self.authenticate_locked().await?;
+        self.relay.issue_room_session(&live, prove).await
     }
 }
 

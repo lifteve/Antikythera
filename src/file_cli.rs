@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fs::File};
 
 async fn editor(relay: &Relay, s: &Session) -> Result<Editor> {
-    decode(
+    let state: Editor = decode(
         relay
             .http
             .get(relay.endpoint("/v1/epochs/editor")?)
@@ -17,7 +17,21 @@ async fn editor(relay: &Relay, s: &Session) -> Result<Editor> {
             .send()
             .await?,
     )
-    .await
+    .await?;
+    if relay.managed() {
+        ensure!(
+            state.account_user_ids.len() == state.candidates.len(),
+            "managed room candidate account bindings are incomplete"
+        );
+        for member in &state.candidates {
+            let user_id = state
+                .account_user_ids
+                .get(&member.id)
+                .context("candidate has no account binding")?;
+            let _id: [u8; 32] = bytes(user_id)?;
+        }
+    }
+    Ok(state)
 }
 pub(super) async fn candidates(relay: &Relay, profile: &Profile) -> Result<()> {
     let s = relay.session(profile).await?;
@@ -26,9 +40,18 @@ pub(super) async fn candidates(relay: &Relay, profile: &Profile) -> Result<()> {
     for m in &state.candidates {
         m.verify(&room)?;
     }
-    print_json(
-        &serde_json::json!({"active":state.active,"candidates":state.candidates.iter().map(|m|serde_json::json!({"id":m.id,"name":m.label})).collect::<Vec<_>>()}),
-    )
+    let candidates = state
+        .candidates
+        .iter()
+        .map(|m| {
+            let mut fields = serde_json::json!({"id":m.id,"name":m.label});
+            if let Some(user_id) = state.account_user_ids.get(&m.id) {
+                fields["account_user_id"] = serde_json::json!(user_id);
+            }
+            fields
+        })
+        .collect::<Vec<_>>();
+    print_json(&serde_json::json!({"active":state.active,"candidates":candidates}))
 }
 pub(super) async fn rotate(relay: &Relay, profile: &Profile, member: Vec<String>) -> Result<()> {
     let session = relay.session(profile).await?;

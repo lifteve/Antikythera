@@ -101,7 +101,11 @@ fn epoch(db: &Connection, room: &str, number: Option<i64>) -> Web<Option<Epoch>>
     value.map(json).transpose()
 }
 pub(super) fn current_epoch_if_allowed(db: &Connection, g: &Grant) -> Web<Option<Epoch>> {
+    verify_account_link(db, g)?;
     let e = epoch(db, &g.room, None)?;
+    if g.account.is_some() && e.is_none() {
+        return Err(forbidden());
+    }
     if e.as_ref()
         .is_some_and(|v| !v.envelopes.boxes.contains_key(&g.member))
     {
@@ -132,6 +136,7 @@ pub(super) fn current_members(db: &Connection, g: &Grant) -> Web<Vec<Member>> {
     })
 }
 fn editor_grant(db: &Connection, g: &Grant) -> Web<()> {
+    verify_account_link(db, g)?;
     let first: String = db
         .query_row(
             "SELECT id FROM members WHERE room=?1 ORDER BY rowid LIMIT 1",
@@ -153,6 +158,7 @@ async fn editor(State(app): State<App>, head: HeaderMap) -> Web<Json<Editor>> {
     Ok(Json(Editor {
         active,
         candidates: members(&db, &g.room)?,
+        account_user_ids: super::managed::account_user_ids(&db, &g)?,
     }))
 }
 async fn rotate(State(app): State<App>, head: HeaderMap, Json(e): Json<Epoch>) -> Web<Json<Epoch>> {
@@ -246,10 +252,13 @@ async fn start(
     Json(plan): Json<Plan>,
 ) -> Web<Json<Started>> {
     let g = auth(&app, &head)?;
-    app.0.objects.as_ref().ok_or_else(disabled)?;
     plan.validate().map_err(|_| bad())?;
-    let db = app.0.db.lock().map_err(db_err)?;
+    let mut conn = app.0.db.lock().map_err(db_err)?;
+    let db = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(db_err)?;
     require_active(&db, &g)?;
+    app.0.objects.as_ref().ok_or_else(disabled)?;
     match record(&db, &g, &plan.id) {
         Ok(rec) => {
             uploader(&rec, &g)?;
@@ -269,6 +278,7 @@ async fn start(
     if written == 0 {
         return Err(missing());
     }
+    db.commit().map_err(db_err)?;
     Ok(Json(Started { cursor: None }))
 }
 fn downloadable(db: &Connection, g: &Grant, id: &str) -> Web<Publication> {

@@ -1,3 +1,6 @@
+#[path = "managed_rooms.rs"]
+mod managed;
+
 #[path = "contact_api.rs"]
 mod contacts;
 #[path = "file_api.rs"]
@@ -7,7 +10,12 @@ use crate::{
     group_text::{GroupEntry, GroupText},
     protocol::*,
 };
-use anyhow::Context;
+use antikythera::{
+    account_protocol::room_grant_transcript,
+    account_server::{RoomAccountSession, managed_account_routes, room_account_session},
+    listener_db::{self, ListenerMode},
+};
+use anyhow::{Context, ensure};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path as RoutePath, Query, State},
@@ -32,6 +40,7 @@ use tokio::sync::broadcast;
 
 const NONCE_TTL: Duration = Duration::from_secs(60);
 const SESSION_TTL: Duration = Duration::from_secs(24 * 3600);
+const MANAGED_ROOM_TTL: Duration = Duration::from_secs(120);
 const MAX_AUTH: usize = 4096;
 type Web<T> = Result<T, Error>;
 
@@ -42,6 +51,7 @@ struct Store {
     auth: Mutex<AuthCache>,
     updates: broadcast::Sender<()>,
     objects: Option<crate::objects::Store>,
+    managed: bool,
 }
 #[derive(Default)]
 struct AuthCache {
@@ -53,6 +63,7 @@ struct Grant {
     room: String,
     member: String,
     expires: Instant,
+    account: Option<RoomAccountSession>,
 }
 struct Error(StatusCode, &'static str);
 impl IntoResponse for Error {
@@ -78,7 +89,51 @@ fn conflict() -> Error {
 }
 
 pub async fn run(bind: SocketAddr, db: &Path) -> anyhow::Result<()> {
-    let db = Connection::open(db)?;
+    run_mode(bind, db, false).await
+}
+
+pub async fn run_account_rooms(bind: SocketAddr, db: &Path) -> anyhow::Result<()> {
+    ensure!(
+        bind.ip().is_loopback(),
+        "managed room preview must bind to loopback; use a trusted HTTPS reverse proxy for remote access"
+    );
+    ensure!(
+        !db.as_os_str().is_empty() && db.as_os_str() != ":memory:",
+        "managed room preview requires a shared SQLite file"
+    );
+    run_mode(bind, db, true).await
+}
+
+async fn run_mode(bind: SocketAddr, path: &Path, managed: bool) -> anyhow::Result<()> {
+    let router = room_router(path, managed)?;
+    let listener = tokio::net::TcpListener::bind(bind)
+        .await
+        .context("bind server address")?;
+    eprintln!("Antikythera listening on {}", listener.local_addr()?);
+    axum::serve(listener, router)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}
+
+fn room_router(path: &Path, managed: bool) -> anyhow::Result<Router> {
+    listener_db::claim(
+        path,
+        if managed {
+            ListenerMode::ManagedRooms
+        } else {
+            ListenerMode::LegacyRooms
+        },
+    )?;
+    let account_router = if managed {
+        Some(managed_account_routes(path)?)
+    } else {
+        None
+    };
+    let db = Connection::open(path)?;
+    db.busy_timeout(Duration::from_secs(5))?;
     db.execute_batch(
         "
       PRAGMA journal_mode=WAL;
@@ -95,12 +150,16 @@ pub async fn run(bind: SocketAddr, db: &Path) -> anyhow::Result<()> {
     )?;
     file::migrate(&db)?;
     contacts::migrate(&db)?;
+    if managed {
+        managed::migrate(&db)?;
+    }
     let (updates, _) = broadcast::channel(128);
     let app = App(Arc::new(Store {
         db: Mutex::new(db),
         auth: Mutex::new(AuthCache::default()),
         updates,
         objects: crate::objects::Store::from_env()?,
+        managed,
     }));
     let router = Router::new()
         .route("/health", get(|| async { "ok" }))
@@ -111,19 +170,18 @@ pub async fn run(bind: SocketAddr, db: &Path) -> anyhow::Result<()> {
         .route("/v1/events", get(feed))
         .route("/v1/rooms/{room}/events", get(room_feed))
         .merge(file::routes())
-        .merge(contacts::routes())
-        .layer(DefaultBodyLimit::max(192 * 1024))
-        .with_state(app);
-    let listener = tokio::net::TcpListener::bind(bind)
-        .await
-        .context("bind server address")?;
-    eprintln!("Antikythera listening on {}", listener.local_addr()?);
-    axum::serve(listener, router)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
-    Ok(())
+        .layer(DefaultBodyLimit::max(192 * 1024));
+    let router = if managed {
+        router
+    } else {
+        router.merge(contacts::routes())
+    };
+    let router = router.with_state(app);
+    Ok(if let Some(accounts) = account_router {
+        router.merge(accounts)
+    } else {
+        router
+    })
 }
 async fn make_nonce(State(app): State<App>) -> Web<Json<Nonce>> {
     let mut a = app.0.auth.lock().map_err(db_err)?;
@@ -146,29 +204,72 @@ fn consume_nonce(app: &App, nonce: &str) -> Web<()> {
     }
     Ok(())
 }
-async fn register(State(app): State<App>, Json(req): Json<Auth>) -> Web<Json<Session>> {
-    consume_nonce(&app, &req.nonce)?;
+async fn register(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(req): Json<Auth>,
+) -> Web<Json<Session>> {
+    let claim = if app.0.managed {
+        let db = app.0.db.lock().map_err(db_err)?;
+        Some(
+            room_account_session(&db, bearer(&headers)?)
+                .map_err(db_err)?
+                .ok_or_else(unauthorized)?,
+        )
+    } else {
+        consume_nonce(&app, &req.nonce)?;
+        None
+    };
     req.member.verify(&req.room).map_err(|_| unauthorized())?;
-    let signed = auth_bytes(&req.room, &req.member.id, &req.nonce).map_err(|_| unauthorized())?;
+    let signed = match &claim {
+        Some(a) => room_grant_transcript(&req.room, &req.member.id, &req.nonce, a.user_id()),
+        None => auth_bytes(&req.room, &req.member.id, &req.nonce),
+    }
+    .map_err(|_| unauthorized())?;
     req.member
         .verify_sig(&signed, &req.sig)
         .map_err(|_| unauthorized())?;
+    if claim.is_some() {
+        consume_nonce(&app, &req.nonce)?;
+    }
     let mut a = app.0.auth.lock().map_err(db_err)?;
     a.sessions.retain(|_, v| v.expires > Instant::now());
-    if a.sessions.len() >= MAX_AUTH {
+    let reusable = claim.as_ref().and_then(|claim| {
+        a.sessions.iter().find_map(|(token, g)| {
+            (g.room == req.room
+                && g.member == req.member.id
+                && g.account.as_ref().is_some_and(|link| claim.covers(link)))
+            .then(|| token.clone())
+        })
+    });
+    if reusable.is_none() && a.sessions.len() >= MAX_AUTH {
         return Err(busy());
     }
-    {
-        let db = app.0.db.lock().map_err(db_err)?;
-        contacts::require_room_join(&db, &req.room, &req.member.id)?;
-        let count: i64 = db
+    let account = {
+        let mut db = app.0.db.lock().map_err(db_err)?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(db_err)?;
+        let account = if let Some(claim) = claim {
+            managed::bind(&tx, &req.room, claim.user_id(), &req.member.id)?;
+            Some(
+                claim
+                    .exchange(&tx)
+                    .map_err(db_err)?
+                    .ok_or_else(unauthorized)?,
+            )
+        } else {
+            None
+        };
+        contacts::require_room_join(&tx, &req.room, &req.member.id)?;
+        let count: i64 = tx
             .query_row(
                 "SELECT count(*) FROM members WHERE room=?1",
                 [&req.room],
                 |r| r.get(0),
             )
             .map_err(db_err)?;
-        let existing: Option<i64> = db
+        let existing: Option<i64> = tx
             .query_row(
                 "SELECT 1 FROM members WHERE room=?1 AND id=?2",
                 params![req.room, req.member.id],
@@ -179,7 +280,7 @@ async fn register(State(app): State<App>, Json(req): Json<Auth>) -> Web<Json<Ses
         if count >= MAX_MEMBERS as i64 && existing.is_none() {
             return Err(Error(StatusCode::CONFLICT, "room is full"));
         }
-        db.execute(
+        tx.execute(
             "INSERT INTO members(room,id,data) VALUES (?1,?2,?3)
             ON CONFLICT(room,id) DO UPDATE SET data=excluded.data",
             params![
@@ -189,25 +290,51 @@ async fn register(State(app): State<App>, Json(req): Json<Auth>) -> Web<Json<Ses
             ],
         )
         .map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
+        account
+    };
+    if let Some(token) = reusable {
+        return Ok(Json(Session { token }));
     }
     let token = fresh();
+    let ttl = if account.is_some() {
+        MANAGED_ROOM_TTL
+    } else {
+        SESSION_TTL
+    };
     a.sessions.insert(
         token.clone(),
         Grant {
             room: req.room,
             member: req.member.id,
-            expires: Instant::now() + SESSION_TTL,
+            expires: Instant::now() + ttl,
+            account,
         },
     );
     Ok(Json(Session { token }))
 }
-fn auth(app: &App, headers: &HeaderMap) -> Web<Grant> {
-    let token = headers
+fn bearer(headers: &HeaderMap) -> Web<&str> {
+    headers
         .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
+        .and_then(|h| h.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .ok_or_else(unauthorized)?;
-    app.0
+        .ok_or_else(unauthorized)
+}
+fn verify_account_link(db: &Connection, g: &Grant) -> Web<()> {
+    if g.expires <= Instant::now() {
+        return Err(unauthorized());
+    }
+    if let Some(link) = &g.account
+        && !link.is_active(db).map_err(db_err)?
+    {
+        return Err(unauthorized());
+    }
+    Ok(())
+}
+fn auth(app: &App, headers: &HeaderMap) -> Web<Grant> {
+    let token = bearer(headers)?;
+    let grant = app
+        .0
         .auth
         .lock()
         .map_err(db_err)?
@@ -215,7 +342,12 @@ fn auth(app: &App, headers: &HeaderMap) -> Web<Grant> {
         .get(token)
         .filter(|g| g.expires > Instant::now())
         .cloned()
-        .ok_or_else(unauthorized)
+        .ok_or_else(unauthorized)?;
+    if grant.account.is_some() {
+        let db = app.0.db.lock().map_err(db_err)?;
+        verify_account_link(&db, &grant)?;
+    }
+    Ok(grant)
 }
 fn members(db: &Connection, room: &str) -> Web<Vec<Member>> {
     let mut stmt = db
@@ -246,7 +378,10 @@ async fn send_message(
 ) -> Web<Json<Posted>> {
     let g = auth(&app, &headers)?;
     let cursor = {
-        let db = app.0.db.lock().map_err(db_err)?;
+        let mut conn = app.0.db.lock().map_err(db_err)?;
+        let db = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(db_err)?;
         let active = file::current_epoch_if_allowed(&db, &g)?;
         let roster = file::current_members(&db, &g)?;
         if contacts::is_direct(&db, &g.room)? && roster.len() != 2 {
@@ -307,7 +442,7 @@ async fn send_message(
         let data = serde_json::to_string(&entry).map_err(db_err)?;
         let written = db.execute("INSERT INTO messages(room,id,entry) VALUES (?1,?2,?3) ON CONFLICT(room,id) DO NOTHING",
                                  params![g.room,id,data]).map_err(db_err)?;
-        if written == 0 {
+        let cursor = if written == 0 {
             let (cursor, saved): (i64, String) = db
                 .query_row(
                     "SELECT cursor,entry FROM messages WHERE room=?1 AND id=?2",
@@ -322,7 +457,9 @@ async fn send_message(
             cursor
         } else {
             db.last_insert_rowid()
-        }
+        };
+        db.commit().map_err(db_err)?;
+        cursor
     };
     let _ = app.0.updates.send(());
     Ok(Json(Posted { cursor }))
@@ -488,6 +625,7 @@ mod feed_tests {
             room: "ab".repeat(32),
             member: "01".repeat(32),
             expires: Instant::now() + SESSION_TTL,
+            account: None,
         };
         assert!(check_feed_room(None, &grant).is_ok());
         assert!(check_feed_room(Some(&grant.room), &grant).is_ok());
@@ -504,3 +642,7 @@ mod feed_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "managed_rooms_test.rs"]
+mod managed_tests;

@@ -362,6 +362,8 @@ fn secret_to_text(number: i64, key: &[u8; 32]) -> Result<Vec<u8>> {
 pub struct Editor {
     pub active: i64,
     pub candidates: Vec<Member>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub account_user_ids: std::collections::BTreeMap<String, String>,
 }
 
 #[cfg(test)]

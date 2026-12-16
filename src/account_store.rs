@@ -47,7 +47,7 @@ pub(crate) fn canonical<const N: usize>(s: &str) -> Option<[u8; N]> {
 fn now() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
 }
-fn token_hash(token: &str) -> StoreResult<[u8; 32]> {
+pub(crate) fn token_hash(token: &str) -> StoreResult<[u8; 32]> {
     Ok(Sha256::digest(canonical::<32>(token).ok_or(StoreError::Authentication)?).into())
 }
 
@@ -283,20 +283,59 @@ fn lookup(db: &Connection, signing_key: &str) -> StoreResult<Option<AccountRecor
 }
 fn account_by_token(db: &Connection, token: &str) -> StoreResult<Account> {
     let hash = token_hash(token)?;
+    account_by_session_hash(db, &hash)
+}
+
+fn account_by_session_hash(db: &Connection, hash: &[u8; 32]) -> StoreResult<Account> {
+    exchange_record(db, hash).map(|r| r.0)
+}
+
+pub(crate) fn exchange_record(db: &Connection, hash: &[u8; 32]) -> StoreResult<(Account, i64)> {
     db.query_row(
-        "SELECT s.user_id,s.signing_key FROM v2_sessions s
+        "SELECT s.user_id,s.signing_key,s.expires FROM v2_sessions s
          JOIN v2_account_keys k ON s.signing_key=k.signing_key AND s.user_id=k.user_id
          JOIN v2_accounts a ON a.id=s.user_id
          WHERE s.token_hash=?1 AND s.expires>?2 AND k.active=1 AND a.approved=1",
         params![&hash[..], now()],
         |r| {
-            Ok(Account {
-                user_id: r.get(0)?,
-                signing_key: r.get(1)?,
-            })
+            Ok((
+                Account {
+                    user_id: r.get(0)?,
+                    signing_key: r.get(1)?,
+                },
+                r.get(2)?,
+            ))
         },
     )
     .optional()
     .map_err(db_error)?
     .ok_or(StoreError::Authentication)
+}
+
+pub(crate) fn consume_exchange(db: &Connection, hash: &[u8; 32]) -> StoreResult<()> {
+    let rows = db
+        .execute("DELETE FROM v2_sessions WHERE token_hash=?1", [&hash[..]])
+        .map_err(db_error)?;
+    if rows != 1 {
+        return Err(StoreError::Authentication);
+    }
+    Ok(())
+}
+
+pub(crate) fn active_room_key(
+    db: &Connection,
+    user_id: &str,
+    signing_key: &str,
+    expires: i64,
+) -> StoreResult<bool> {
+    if expires <= now() {
+        return Ok(false);
+    }
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM v2_accounts a JOIN v2_account_keys k ON a.id=k.user_id
+         WHERE a.id=?1 AND k.signing_key=?2 AND k.active=1 AND a.approved=1)",
+        params![user_id, signing_key],
+        |r| r.get(0),
+    )
+    .map_err(db_error)
 }

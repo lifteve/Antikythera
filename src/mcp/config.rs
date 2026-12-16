@@ -10,7 +10,7 @@ use std::{
 use subtle::ConstantTimeEq;
 
 #[derive(Parser)]
-#[command(about = "Local-only authenticated MCP bridge to one Antikythera v1 room")]
+#[command(about = "Local-only authenticated MCP bridge to one Antikythera room")]
 pub struct Args {
     #[arg(long, default_value = "127.0.0.1:7880")]
     pub bind: SocketAddr,
@@ -19,9 +19,12 @@ pub struct Args {
     /// Trusted Antikythera executable, supplied by the operator.
     #[arg(long)]
     pub cli: PathBuf,
-    /// Agent's existing private v1 room profile.
+    /// Agent's existing private room profile.
     #[arg(long)]
     pub profile: PathBuf,
+    /// Use an approved account slot from the macOS CLI for an account-gated relay.
+    #[arg(long)]
+    pub account_slot: Option<String>,
     #[arg(long)]
     pub room: String,
     /// Private file containing a 32-byte random token as lowercase hex.
@@ -36,9 +39,10 @@ pub struct Config {
     pub relay: String,
     pub cli: PathBuf,
     pub profile: PathBuf,
+    pub account_slot: Option<String>,
     pub room: String,
     pub allow_send: bool,
-    digest: [u8; 32],
+    pub(super) digest: [u8; 32],
 }
 
 pub fn is_hex_id(value: &str) -> bool {
@@ -55,6 +59,15 @@ impl Config {
             "MCP must bind to a loopback IP"
         );
         ensure!(is_hex_id(&args.room), "invalid room ID");
+        if let Some(slot) = &args.account_slot {
+            ensure!(
+                (1..=64).contains(&slot.len())
+                    && slot
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')),
+                "account slot must be 1–64 letters, digits, hyphens or underscores"
+            );
+        }
         let relay = reqwest::Url::parse(&args.relay).context("invalid relay URL")?;
         let local = matches!(relay.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
         ensure!(
@@ -84,6 +97,7 @@ impl Config {
             relay: relay.into(),
             cli,
             profile,
+            account_slot: args.account_slot,
             room: args.room,
             allow_send: args.allow_send,
             digest: Sha256::digest(value.as_bytes()).into(),

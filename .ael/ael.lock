@@ -78,6 +78,16 @@
         }
       }
     },
+    "invariant.managed_group_two_gates": {
+      "verifier_files": {
+        "src/managed_rooms_test.rs": {
+          "content_hash": "dc512c7999fd942b2c0159ee629da703cb90e6c072df344a64c5bb30ed2bfb54"
+        },
+        "tests/v2_mcp_e2e.py": {
+          "content_hash": "91f605150bb61e838d14aa8fab4d082c34de401f0260e2477302709d8b754e26"
+        }
+      }
+    },
     "invariant.private_attachment_bulk": {
       "verifier_files": {
         "tests/attachments_e2e.py": {
@@ -95,7 +105,7 @@
         "crate::server::feed_tests::explicit_room_is_narrower_than_a_room_grant": {
           "file": "src/server.rs",
           "signature_hash": "6464c39527a2fb33899e28aca3cee9f536eea3293068aa70547ab49780e795fd",
-          "body_hash": "e3db9dc1dcdb00be6b84e2351bdb45fee306569d02f14adfa3aa95d6c1f31b35"
+          "body_hash": "5ec13856f3c09199b114b2115507267f28cd53674d016063740d15730eea798d"
         }
       }
     },
@@ -169,6 +179,34 @@
         }
       }
     },
+    "interface.managed_group_access": {
+      "signatures": {
+        "crate::server::read_batch": {
+          "file": "src/server.rs",
+          "signature_hash": "b2ed56ea0da989edaf5270693ecbc6ba722ad55327518c4d1a4ed4fc40d9b76a"
+        },
+        "crate::server::register": {
+          "file": "src/server.rs",
+          "signature_hash": "90a168552f98a784bf189efeebefdb3213230faa73b30166ceca8406e3006ee1"
+        },
+        "crate::server::run_account_rooms": {
+          "file": "src/server.rs",
+          "signature_hash": "4297aa1d9b491b30eec9dc761758c97634359b7449831bbfb6c148890d4cbac9"
+        },
+        "crate::server::verify_account_link": {
+          "file": "src/server.rs",
+          "signature_hash": "f284c8021b7025a153838afbad9ef8264ae59a74aaa1a36fca4ac278630247d5"
+        }
+      },
+      "verifier_files": {
+        "src/managed_rooms_test.rs": {
+          "content_hash": "dc512c7999fd942b2c0159ee629da703cb90e6c072df344a64c5bb30ed2bfb54"
+        },
+        "tests/v2_mcp_e2e.py": {
+          "content_hash": "91f605150bb61e838d14aa8fab4d082c34de401f0260e2477302709d8b754e26"
+        }
+      }
+    },
     "interface.relay_api": {
       "signatures": {
         "crate::contact_api::call": {
@@ -224,7 +262,7 @@
         },
         "crate::server::register": {
           "file": "src/server.rs",
-          "signature_hash": "76b03dd61d2c900e79f5ff179150584ff6c75d7a056d9b7802323d96db877336"
+          "signature_hash": "90a168552f98a784bf189efeebefdb3213230faa73b30166ceca8406e3006ee1"
         }
       }
     },

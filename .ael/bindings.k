@@ -8,7 +8,7 @@ impl.Bind(ref.component("protocol_codec")) {
     owns = [impl.glob("src/protocol.rs"), impl.glob("src/group_text.rs"), impl.glob("src/contact.rs"), impl.glob("src/attachment.rs")]
 }
 impl.Bind(ref.component("relay")) {
-    owns = [impl.glob("src/server.rs"), impl.glob("src/contact_api.rs"), impl.glob("src/file_api.rs")]
+    owns = [impl.glob("src/server.rs"), impl.glob("src/contact_api.rs"), impl.glob("src/file_api.rs"), impl.glob("src/managed_rooms.rs")]
 }
 impl.Bind(ref.component("object_transport")) {
     owns = [impl.glob("src/objects.rs")]
@@ -108,7 +108,7 @@ impl.Bind(ref.component("account_wire")) {
     owns = [impl.glob("src/lib.rs"), impl.glob("src/account_protocol.rs")]
 }
 impl.Bind(ref.component("account_service")) {
-    owns = [impl.glob("src/account_server.rs"), impl.glob("src/account_store.rs")]
+    owns = [impl.glob("src/account_server.rs"), impl.glob("src/account_store.rs"), impl.glob("src/listener_db.rs")]
 }
 impl.Bind(ref.interface("account_api")) {
     code = [
@@ -142,4 +142,24 @@ impl.Bind(ref.interface("agent_mcp")) {
 }
 impl.Bind(ref.requirement("agent_room_boundary")) {
     verified_by = [impl.file("tests/mcp_e2e.py", "Uses synthetic profiles to check that MCP cannot switch rooms or send on a read-only connector.")]
+}
+
+
+impl.Bind(ref.interface("managed_group_access")) {
+    code = [
+        impl.symbol("run_account_rooms", "src/server.rs", "Exposes the account and managed group routes on one loopback listener."),
+        impl.symbol("register", "src/server.rs", "Consumes the approved account credential within the signed room-binding operation."),
+        impl.symbol("verify_account_link", "src/server.rs", "Rechecks the current approved signing key for room grants."),
+        impl.symbol("read_batch", "src/server.rs", "Enforces account and epoch access during an active stream."),
+    ]
+    verified_by = [
+        impl.file("src/managed_rooms_test.rs", "Exercises real HTTP approval gates, stable binding, old grant revocation, repeated exchanges and isolated listener modes."),
+        impl.file("tests/v2_mcp_e2e.py", "Exercises live operator-approved group communication through a fixed MCP connector and native Keychain."),
+    ]
+}
+impl.Bind(ref.invariant("managed_group_two_gates")) {
+    verified_by = [
+        impl.file("src/managed_rooms_test.rs", "Checks account-to-room binding, pending membership denial and revoked room grants."),
+        impl.file("tests/v2_mcp_e2e.py", "Checks owner admission before reading/sending and denial after removal.")
+    ]
 }

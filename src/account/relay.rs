@@ -93,6 +93,42 @@ impl Http {
         })
     }
 
+    pub async fn issue_room_session<P: serde::Serialize>(
+        &self,
+        current: &Authenticated,
+        prove: impl FnOnce(&str, String) -> Result<P>,
+    ) -> Result<super::RoomSession> {
+        let challenge: Challenge = parse(
+            self.client.post(self.url("/v1/challenge")?).send().await?,
+            "get room challenge",
+        )
+        .await?;
+        ensure!(
+            canonical_hex(&challenge.nonce, 32),
+            "invalid room challenge from relay"
+        );
+        let signed_room_proof = prove(&current.account.user_id, challenge.nonce)?;
+        let room: super::RoomSession = parse(
+            self.client
+                .post(self.url("/v1/session")?)
+                .bearer_auth(current.token.as_str())
+                .json(&signed_room_proof)
+                .send()
+                .await?,
+            "start managed room session",
+        )
+        .await?;
+        ensure!(
+            canonical_hex(&room.token, 32),
+            "invalid room session from relay"
+        );
+        ensure!(
+            room.token != current.token.as_str(),
+            "relay returned an account bearer in place of the room session"
+        );
+        Ok(room)
+    }
+
     async fn enrollment(&self, auth: &Seed, purpose: Purpose, path: &str) -> Result<Registration> {
         let proof = self.proof(purpose, auth).await?;
         parse(
