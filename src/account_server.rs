@@ -1,0 +1,264 @@
+//! Axum HTTP layer for the account preview. No legacy room routes are mounted.
+use crate::{
+    account_protocol::{
+        Approval, Challenge, ChallengeRequest, Proof, ProofRole, Purpose, Rotation, transcript,
+    },
+    account_store::{self, AccountStore, StoreError, canonical, random_hex},
+};
+use anyhow::{Context, Result, ensure};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use ed25519_dalek::{Signature, VerifyingKey};
+use std::{
+    collections::HashMap,
+    net::SocketAddr,
+    path::Path,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+const CHALLENGE_TTL: Duration = Duration::from_secs(60);
+const MAX_CHALLENGES: usize = 4096;
+#[derive(Clone)]
+struct App(Arc<Store>);
+struct Store {
+    db: AccountStore,
+    challenges: Mutex<HashMap<String, PendingChallenge>>,
+}
+struct PendingChallenge {
+    purpose: Purpose,
+    key: String,
+    new_key: Option<String>,
+    expires: Instant,
+}
+
+struct Error(StatusCode, &'static str);
+type Web<T> = std::result::Result<T, Error>;
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let mut response = (self.0, Json(serde_json::json!({"error": self.1}))).into_response();
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-store"),
+        );
+        response
+    }
+}
+fn invalid() -> Error {
+    Error(StatusCode::BAD_REQUEST, "invalid_request")
+}
+fn unauthorized() -> Error {
+    Error(StatusCode::UNAUTHORIZED, "authentication_failed")
+}
+fn busy() -> Error {
+    Error(StatusCode::TOO_MANY_REQUESTS, "capacity_exceeded")
+}
+impl From<StoreError> for Error {
+    fn from(e: StoreError) -> Self {
+        match e {
+            StoreError::Authentication => unauthorized(),
+            StoreError::Pending => Error(StatusCode::FORBIDDEN, "registration_pending"),
+            StoreError::NotFound => Error(StatusCode::NOT_FOUND, "registration_not_found"),
+            StoreError::KeyUnavailable => Error(StatusCode::CONFLICT, "signing_key_unavailable"),
+            StoreError::Capacity => busy(),
+            StoreError::Persistence => {
+                Error(StatusCode::INTERNAL_SERVER_ERROR, "persistence_error")
+            }
+        }
+    }
+}
+fn mutex_error<T>(_: std::sync::PoisonError<T>) -> Error {
+    Error(StatusCode::INTERNAL_SERVER_ERROR, "persistence_error")
+}
+fn key(s: &str) -> Web<VerifyingKey> {
+    let k = VerifyingKey::from_bytes(&canonical(s).ok_or_else(invalid)?).map_err(|_| invalid())?;
+    if k.is_weak() {
+        return Err(invalid());
+    }
+    Ok(k)
+}
+fn verified_signature(k: &str, sig: &str, message: &[u8]) -> Web<()> {
+    let signature = Signature::from_bytes(&canonical(sig).ok_or_else(invalid)?);
+    key(k)?
+        .verify_strict(message, &signature)
+        .map_err(|_| unauthorized())
+}
+
+fn app(db: AccountStore) -> App {
+    App(Arc::new(Store {
+        db,
+        challenges: Mutex::new(HashMap::new()),
+    }))
+}
+fn router(state: App) -> Router {
+    Router::new()
+        .route("/health", get(|| async { "ok" }))
+        .route("/v2/auth/challenges", post(challenge))
+        .route("/v2/registrations", post(register))
+        .route("/v2/registrations/status", post(registration_status))
+        .route("/v2/sessions", post(login))
+        .route("/v2/me", get(me))
+        .route("/v2/account/keys/rotate", post(rotate))
+        .layer(DefaultBodyLimit::max(8 * 1024))
+        .with_state(state)
+}
+
+pub async fn run(bind: SocketAddr, db: &Path) -> Result<()> {
+    ensure!(
+        bind.ip().is_loopback(),
+        "account preview must bind to loopback; use a trusted HTTPS reverse proxy for remote access"
+    );
+    let listener = tokio::net::TcpListener::bind(bind)
+        .await
+        .context("bind account listener")?;
+    let app = router(app(AccountStore::open(db)?));
+    eprintln!(
+        "Antikythera account preview listening on {}",
+        listener.local_addr()?
+    );
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}
+
+/// Local operator action. This function is not reachable from any HTTP route.
+pub fn approve(path: &Path, registration_id: &str) -> Result<Approval> {
+    account_store::approve(path, registration_id)
+}
+fn private<T: serde::Serialize>(body: T) -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-store")], Json(body))
+}
+
+async fn challenge(
+    State(app): State<App>,
+    Json(req): Json<ChallengeRequest>,
+) -> Web<impl IntoResponse> {
+    key(&req.signing_key)?;
+    match (&req.purpose, &req.new_signing_key) {
+        (Purpose::Rotate, Some(new_key)) if new_key != &req.signing_key => {
+            key(new_key)?;
+        }
+        (Purpose::Rotate, _) | (_, Some(_)) => return Err(invalid()),
+        _ => {}
+    }
+    let mut challenges = app.0.challenges.lock().map_err(mutex_error)?;
+    let now = Instant::now();
+    challenges.retain(|_, c| c.expires > now);
+    if challenges.len() >= MAX_CHALLENGES {
+        return Err(busy());
+    }
+    let nonce = random_hex();
+    challenges.insert(
+        nonce.clone(),
+        PendingChallenge {
+            purpose: req.purpose,
+            key: req.signing_key,
+            new_key: req.new_signing_key,
+            expires: now + CHALLENGE_TTL,
+        },
+    );
+    Ok(private(Challenge { nonce }))
+}
+
+fn consume(app: &App, purpose: Purpose, key: &str, nonce: &str, new_key: Option<&str>) -> Web<()> {
+    canonical::<32>(nonce).ok_or_else(invalid)?;
+    let mut challenges = app.0.challenges.lock().map_err(mutex_error)?;
+    let item = challenges.get(nonce).ok_or_else(unauthorized)?;
+    if item.expires <= Instant::now() {
+        challenges.remove(nonce);
+        return Err(unauthorized());
+    }
+    if item.purpose != purpose || item.key != key || item.new_key.as_deref() != new_key {
+        return Err(unauthorized());
+    }
+    challenges.remove(nonce);
+    Ok(())
+}
+
+fn verify(app: &App, purpose: Purpose, req: &Proof) -> Web<()> {
+    let message = transcript(
+        purpose,
+        &req.signing_key,
+        &req.nonce,
+        None,
+        ProofRole::Current,
+    )
+    .map_err(|_| invalid())?;
+    verified_signature(&req.signing_key, &req.signature, &message)?;
+    consume(app, purpose, &req.signing_key, &req.nonce, None)
+}
+
+async fn register(State(app): State<App>, Json(req): Json<Proof>) -> Web<impl IntoResponse> {
+    verify(&app, Purpose::Register, &req)?;
+    Ok(private(app.0.db.register(&req.signing_key)?))
+}
+async fn registration_status(
+    State(app): State<App>,
+    Json(req): Json<Proof>,
+) -> Web<impl IntoResponse> {
+    verify(&app, Purpose::RegistrationStatus, &req)?;
+    Ok(private(app.0.db.status(&req.signing_key)?))
+}
+async fn login(State(app): State<App>, Json(req): Json<Proof>) -> Web<impl IntoResponse> {
+    verify(&app, Purpose::Login, &req)?;
+    Ok(private(app.0.db.login(&req.signing_key)?))
+}
+fn bearer(headers: &HeaderMap) -> Web<&str> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.strip_prefix("Bearer "))
+        .ok_or_else(unauthorized)
+}
+async fn me(State(app): State<App>, headers: HeaderMap) -> Web<impl IntoResponse> {
+    Ok(private(app.0.db.account(bearer(&headers)?)?))
+}
+async fn rotate(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(req): Json<Rotation>,
+) -> Web<impl IntoResponse> {
+    let token = bearer(&headers)?;
+    if app.0.db.account(token)?.signing_key != req.signing_key {
+        return Err(unauthorized());
+    }
+    for (signer, sig, role) in [
+        (&req.signing_key, &req.signature, ProofRole::Current),
+        (&req.new_signing_key, &req.new_signature, ProofRole::New),
+    ] {
+        let msg = transcript(
+            Purpose::Rotate,
+            &req.signing_key,
+            &req.nonce,
+            Some(&req.new_signing_key),
+            role,
+        )
+        .map_err(|_| invalid())?;
+        verified_signature(signer, sig, &msg)?;
+    }
+    consume(
+        &app,
+        Purpose::Rotate,
+        &req.signing_key,
+        &req.nonce,
+        Some(&req.new_signing_key),
+    )?;
+    Ok(private(app.0.db.rotate(
+        token,
+        &req.signing_key,
+        &req.new_signing_key,
+    )?))
+}
+
+#[cfg(test)]
+#[path = "account_server_test.rs"]
+mod tests;
