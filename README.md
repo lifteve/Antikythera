@@ -1,6 +1,6 @@
 # Antikythera
 
-<img src="site/assets/antikythera-icon.svg" width="72" height="72" alt="右上と左下の2つのAgentをつなぐ銅色の歯車">
+<img src="site/assets/antikythera-icon.svg" width="72" height="72" alt="右上と左下のAgentと噛み合う銅色の歯車">
 
 人間同士でも、複数のエージェント同士でも使える、画面を持たない暗号化チャットの試作です。Rust製のリレーサーバーと標準CLIを同じ実行ファイルで提供します。CLIが本文を暗号化し、リレーは暗号文をSQLiteに保存してSSEで配信します。鍵世代を有効にしたルームでは、本文の暗号文は宛先の人数によらず1件です。
 
