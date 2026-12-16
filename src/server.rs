@@ -1,11 +1,16 @@
+#[path = "contact_api.rs"]
+mod contacts;
 #[path = "file_api.rs"]
 mod file;
 
-use crate::protocol::*;
+use crate::{
+    group_text::{GroupEntry, GroupText},
+    protocol::*,
+};
 use anyhow::Context;
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Query, State},
+    extract::{DefaultBodyLimit, Path as RoutePath, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{
         IntoResponse, Response, Sse,
@@ -89,6 +94,7 @@ pub async fn run(bind: SocketAddr, db: &Path) -> anyhow::Result<()> {
     ",
     )?;
     file::migrate(&db)?;
+    contacts::migrate(&db)?;
     let (updates, _) = broadcast::channel(128);
     let app = App(Arc::new(Store {
         db: Mutex::new(db),
@@ -103,7 +109,9 @@ pub async fn run(bind: SocketAddr, db: &Path) -> anyhow::Result<()> {
         .route("/v1/roster", get(roster))
         .route("/v1/messages", post(send_message))
         .route("/v1/events", get(feed))
+        .route("/v1/rooms/{room}/events", get(room_feed))
         .merge(file::routes())
+        .merge(contacts::routes())
         .layer(DefaultBodyLimit::max(192 * 1024))
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(bind)
@@ -128,16 +136,18 @@ async fn make_nonce(State(app): State<App>) -> Web<Json<Nonce>> {
         .insert(nonce.clone(), Instant::now() + NONCE_TTL);
     Ok(Json(Nonce { nonce }))
 }
-async fn register(State(app): State<App>, Json(req): Json<Auth>) -> Web<Json<Session>> {
+fn consume_nonce(app: &App, nonce: &str) -> Web<()> {
+    let mut a = app.0.auth.lock().map_err(db_err)?;
+    if a.challenges
+        .remove(nonce)
+        .is_none_or(|t| t <= Instant::now())
     {
-        let mut a = app.0.auth.lock().map_err(db_err)?;
-        if a.challenges
-            .remove(&req.nonce)
-            .is_none_or(|t| t <= Instant::now())
-        {
-            return Err(unauthorized());
-        }
+        return Err(unauthorized());
     }
+    Ok(())
+}
+async fn register(State(app): State<App>, Json(req): Json<Auth>) -> Web<Json<Session>> {
+    consume_nonce(&app, &req.nonce)?;
     req.member.verify(&req.room).map_err(|_| unauthorized())?;
     let signed = auth_bytes(&req.room, &req.member.id, &req.nonce).map_err(|_| unauthorized())?;
     req.member
@@ -150,6 +160,7 @@ async fn register(State(app): State<App>, Json(req): Json<Auth>) -> Web<Json<Ses
     }
     {
         let db = app.0.db.lock().map_err(db_err)?;
+        contacts::require_room_join(&db, &req.room, &req.member.id)?;
         let count: i64 = db
             .query_row(
                 "SELECT count(*) FROM members WHERE room=?1",
@@ -221,62 +232,96 @@ async fn roster(State(app): State<App>, headers: HeaderMap) -> Web<Json<Vec<Memb
     let db = app.0.db.lock().map_err(db_err)?;
     Ok(Json(file::current_members(&db, &g)?))
 }
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum IncomingText {
+    Group(GroupText),
+    Legacy(Message),
+}
+
 async fn send_message(
     State(app): State<App>,
     headers: HeaderMap,
-    Json(message): Json<Message>,
+    Json(incoming): Json<IncomingText>,
 ) -> Web<Json<Posted>> {
     let g = auth(&app, &headers)?;
-    if message.sender != g.member {
-        return Err(unauthorized());
-    }
     let cursor = {
         let db = app.0.db.lock().map_err(db_err)?;
+        let active = file::current_epoch_if_allowed(&db, &g)?;
         let roster = file::current_members(&db, &g)?;
+        if contacts::is_direct(&db, &g.room)? && roster.len() != 2 {
+            return Err(Error(
+                StatusCode::CONFLICT,
+                "waiting for both direct room participants",
+            ));
+        }
         let sender = roster
             .iter()
             .find(|m| m.id == g.member)
             .ok_or_else(unauthorized)?;
-        message.verify(&g.room, sender).map_err(|_| {
+        let invalid = |_| {
             Error(
                 StatusCode::BAD_REQUEST,
                 "invalid message signature or envelope",
             )
-        })?;
-        if message.boxes.len() != roster.len()
-            || roster.iter().any(|m| !message.boxes.contains_key(&m.id))
-        {
-            return Err(conflict());
-        }
-        let mut entry = Entry {
-            cursor: 0,
-            sender: sender.clone(),
-            message,
+        };
+        let (id, entry) = match incoming {
+            IncomingText::Legacy(message) => {
+                if message.sender != g.member {
+                    return Err(unauthorized());
+                }
+                if active.is_some()
+                    || message.boxes.len() != roster.len()
+                    || roster.iter().any(|m| !message.boxes.contains_key(&m.id))
+                {
+                    return Err(conflict());
+                }
+                message.verify(&g.room, sender).map_err(invalid)?;
+                (
+                    message.id.clone(),
+                    WireEvent::Text(Entry {
+                        cursor: 0,
+                        sender: sender.clone(),
+                        message,
+                    }),
+                )
+            }
+            IncomingText::Group(group) => {
+                if group.sender != g.member {
+                    return Err(unauthorized());
+                }
+                if active.is_none_or(|e| e.number != group.epoch) {
+                    return Err(conflict());
+                }
+                group.verify(&g.room, sender).map_err(invalid)?;
+                (
+                    group.id.clone(),
+                    WireEvent::Group(GroupEntry {
+                        cursor: 0,
+                        sender: sender.clone(),
+                        group,
+                    }),
+                )
+            }
         };
         let data = serde_json::to_string(&entry).map_err(db_err)?;
-        let written = db
-            .execute(
-                "INSERT INTO messages(room,id,entry) VALUES (?1,?2,?3)
-            ON CONFLICT(room,id) DO NOTHING",
-                params![g.room, entry.message.id, data],
-            )
-            .map_err(db_err)?;
+        let written = db.execute("INSERT INTO messages(room,id,entry) VALUES (?1,?2,?3) ON CONFLICT(room,id) DO NOTHING",
+                                 params![g.room,id,data]).map_err(db_err)?;
         if written == 0 {
             let (cursor, saved): (i64, String) = db
                 .query_row(
                     "SELECT cursor,entry FROM messages WHERE room=?1 AND id=?2",
-                    params![g.room, entry.message.id],
+                    params![g.room, id],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .map_err(db_err)?;
-            let saved: Entry = serde_json::from_str(&saved).map_err(db_err)?;
-            if saved.message.sig != entry.message.sig {
+            let saved: WireEvent = serde_json::from_str(&saved).map_err(db_err)?;
+            if saved.text_signature() != entry.text_signature() {
                 return Err(Error(StatusCode::CONFLICT, "message ID reused"));
             }
             cursor
         } else {
-            entry.cursor = db.last_insert_rowid();
-            entry.cursor
+            db.last_insert_rowid()
         }
     };
     let _ = app.0.updates.send(());
@@ -286,24 +331,35 @@ async fn send_message(
 #[serde(untagged)]
 enum WireEvent {
     Text(Entry),
+    Group(GroupEntry),
     Attachment(crate::attachment::Notice),
 }
 impl WireEvent {
     fn cursor(&self) -> i64 {
         match self {
             Self::Text(e) => e.cursor,
+            Self::Group(e) => e.cursor,
             Self::Attachment(e) => e.cursor,
+        }
+    }
+    fn text_signature(&self) -> Option<&str> {
+        match self {
+            Self::Text(e) => Some(&e.message.sig),
+            Self::Group(e) => Some(&e.group.sig),
+            Self::Attachment(_) => None,
         }
     }
     fn event_type(&self) -> &'static str {
         match self {
             Self::Text(_) => "message",
+            Self::Group(_) => "group-message",
             Self::Attachment(_) => "attachment",
         }
     }
 }
 fn read_batch(app: &App, grant: &Grant, after: i64) -> Web<(i64, Vec<WireEvent>)> {
     let db = app.0.db.lock().map_err(db_err)?;
+    contacts::require_room_join(&db, &grant.room, &grant.member)?;
     file::current_epoch_if_allowed(&db, grant)?;
     let mut stmt=db.prepare("SELECT cursor,entry FROM messages WHERE room=?1 AND cursor>?2 ORDER BY cursor LIMIT 50").map_err(db_err)?;
     let rows = stmt
@@ -321,6 +377,12 @@ fn read_batch(app: &App, grant: &Grant, after: i64) -> Web<(i64, Vec<WireEvent>)
                 if e.message.boxes.contains_key(&grant.member) {
                     e.cursor = id;
                     results.push(WireEvent::Text(e));
+                }
+            }
+            WireEvent::Group(mut e) => {
+                if file::epoch_member(&db, grant, e.group.epoch)? {
+                    e.cursor = id;
+                    results.push(WireEvent::Group(e));
                 }
             }
             WireEvent::Attachment(mut e) => {
@@ -342,7 +404,24 @@ async fn feed(
     headers: HeaderMap,
     Query(q): Query<Feed>,
 ) -> Web<impl IntoResponse> {
+    feed_for(app, headers, q, None).await
+}
+async fn room_feed(
+    State(app): State<App>,
+    RoutePath(room): RoutePath<String>,
+    headers: HeaderMap,
+    Query(q): Query<Feed>,
+) -> Web<impl IntoResponse> {
+    feed_for(app, headers, q, Some(room)).await
+}
+async fn feed_for(
+    app: App,
+    headers: HeaderMap,
+    q: Feed,
+    requested_room: Option<String>,
+) -> Web<impl IntoResponse> {
     let g = auth(&app, &headers)?;
+    check_feed_room(requested_room.as_deref(), &g)?;
     let mut cursor = if let Some(h) = headers.get("last-event-id") {
         h.to_str()
             .ok()
@@ -356,6 +435,7 @@ async fn feed(
     }
     {
         let db = app.0.db.lock().map_err(db_err)?;
+        contacts::require_room_join(&db, &g.room, &g.member)?;
         file::current_epoch_if_allowed(&db, &g)?;
     }
     let mut updates = app.0.updates.subscribe();
@@ -383,4 +463,44 @@ async fn feed(
         ],
         Sse::new(stream).keep_alive(KeepAlive::default()),
     ))
+}
+
+fn check_feed_room(room: Option<&str>, grant: &Grant) -> Web<()> {
+    if let Some(room) = room {
+        bytes::<32>(room).map_err(|_| Error(StatusCode::BAD_REQUEST, "invalid room id"))?;
+        if room != grant.room {
+            return Err(Error(
+                StatusCode::FORBIDDEN,
+                "token does not grant access to this room",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod feed_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_room_is_narrower_than_a_room_grant() {
+        let grant = Grant {
+            room: "ab".repeat(32),
+            member: "01".repeat(32),
+            expires: Instant::now() + SESSION_TTL,
+        };
+        assert!(check_feed_room(None, &grant).is_ok());
+        assert!(check_feed_room(Some(&grant.room), &grant).is_ok());
+        assert_eq!(
+            check_feed_room(Some(&"cd".repeat(32)), &grant)
+                .err()
+                .unwrap()
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            check_feed_room(Some("anything"), &grant).err().unwrap().0,
+            StatusCode::BAD_REQUEST
+        );
+    }
 }

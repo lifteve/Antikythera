@@ -1,5 +1,7 @@
 # File attachments and room key epochs (v1)
 
+See [the AEL definitions](../.ael/system.k) for the authoritative protocol; this guide describes integration and storage operation.
+
 This is a prototype, not an audited messaging protocol. It follows Secret File's
 independent 10 MiB objects and encrypted manifest, but uses Antikythera's room
 membership and keys rather than the browser's P-256 identity and 1:1 wrap.
@@ -17,8 +19,9 @@ effect only via a fresh epoch, not by simply presenting an invitation.
 
 Recipients must be current members and must have been members of the publishing
 epoch to get an attachment record, its historical key envelope or a GET URL.
-Text uses its original per-member encryption, now restricted to the active
-roster in opted-in rooms. Inactive participants cannot use the text or
+Text in opted-in rooms encrypts each message once with the active epoch key.
+Pre-epoch text remains per-member encrypted and readable by its original
+recipients who are still active. Inactive participants cannot use the text or
 attachment feed. Epoch approvals and issuer authenticity assume an honest
 relay for owner selection and a consistent view of state. Rollback, split-view
 detection, ownership transfer, forward secrecy, deletion of keys already

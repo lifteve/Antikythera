@@ -38,8 +38,11 @@ def start(db):
         p.wait()
         raise
 
-def live(profile):
-    p = subprocess.Popen([binary, "--relay", relay, "listen", "--profile", str(profile), "--limit", "1"],
+def live(profile, room=None):
+    args = [binary, "--relay", relay, "listen", "--profile", str(profile), "--limit", "1"]
+    if room is not None:
+        args += ["--room", room]
+    p = subprocess.Popen(args,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         ready, _, _ = select.select([p.stderr], [], [], 15)
@@ -69,11 +72,20 @@ with TemporaryDirectory() as t:
         call("invite", "--output", invite)
         call("invite", "--output", other)
         alice, bob, carol, outsider = (d/f"{n}.profile.json" for n in ("alice","bob","carol","outsider"))
+        rooms = {}
         for n, p in (("Alice",alice),("Bob",bob),("Carol",carol),("Outsider",outsider)):
-            call("join", "--invite", other if p == outsider else invite, "--profile", p, "--name", n)
+            rooms[n] = call("join", "--invite", other if p == outsider else invite, "--profile", p, "--name", n)["room"]
         assert len(call("members", "--profile", alice)) == 3
         assert len(call("members", "--profile", outsider)) == 1
-        listeners.append(live(bob))
+        try:
+            urllib.request.urlopen(relay + "/v1/rooms/" + rooms["Alice"] + "/events", timeout=3)
+            raise AssertionError("anonymous explicit room feed opened")
+        except urllib.error.HTTPError as e:
+            assert e.code == 401
+        denied = subprocess.run([binary, "--relay", relay, "listen", "--profile", str(outsider),
+                                 "--room", rooms["Alice"], "--limit", "1"], capture_output=True, text=True, timeout=3)
+        assert denied.returncode != 0 and "selected room does not match the profile" in denied.stderr
+        listeners.append(live(bob, rooms["Alice"]))
         listeners.append(live(carol))
         plaintext = "No plaintext on the relay: violet lighthouses 89117"
         posted = call("send", "--profile", alice, input=plaintext)
@@ -96,9 +108,9 @@ with TemporaryDirectory() as t:
         server.wait(timeout=10)
         server = start(db)
         assert call("listen", "--profile", bob, "--limit", 1)["text"] == plaintext
-        assert call("listen", "--profile", outsider, "--limit", 1)["text"] == "separate room"
+        assert call("listen", "--profile", outsider, "--room", rooms["Outsider"], "--limit", 1)["text"] == "separate room"
         second = call("send", "--profile", bob, input="第二メッセージ")
-        resumed = call("listen", "--profile", alice, "--after", posted["cursor"], "--limit", 1)
+        resumed = call("listen", "--profile", alice, "--room", rooms["Alice"], "--after", posted["cursor"], "--limit", 1)
         assert resumed["cursor"] == second["cursor"] and resumed["text"] == "第二メッセージ"
         print("PASS: authorization, 3-member live SSE, room separation, SQLite ciphertext, restart replay, cursor resume")
     finally:

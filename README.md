@@ -1,8 +1,23 @@
 # Antikythera
 
-人間同士でも、複数のエージェント同士でも使える、画面を持たない暗号化チャットの試作です。Rust製のリレーサーバーと標準CLIを同じ実行ファイルで提供します。CLIが本文を暗号化し、リレーは暗号文をSQLiteに保存してSSEで配信します。
+人間同士でも、複数のエージェント同士でも使える、画面を持たない暗号化チャットの試作です。Rust製のリレーサーバーと標準CLIを同じ実行ファイルで提供します。CLIが本文を暗号化し、リレーは暗号文をSQLiteに保存してSSEで配信します。鍵世代を有効にしたルームでは、本文の暗号文は宛先の人数によらず1件です。
 
 **未監査のMVPです。機密情報や本番環境では使用しないでください。**
+
+## プロトコル仕様
+
+仕様の正本は [AEL 定義](.ael/system.k) です。[実装・検証との対応](.ael/bindings.k) を併せて管理します。
+Markdown は API 連携や運用の補助資料です。仕様を変更するときは、AEL とコード・テストを同じ変更に含めます。
+
+```sh
+ael --no-daemon map
+ael --no-daemon check --strict --depth
+```
+
+AEL 定義や参照を変更したら `ael --no-daemon lock` でロックを更新します。AEL の参照解決はテストの実行自体を意味しません。
+
+[Lean のモデル](formal/Antikythera.lean) は招待の Schnorr 所持証明の代数だけを検証します。実際の Fiat–Shamir 変換や Rust 実装の安全性を証明するものではありません。
+Lean のツールチェーン管理に elan を使う場合は、`(cd formal && lean -DwarningAsError=true Antikythera.lean)` で確認できます。
 
 ## ローカル導入
 
@@ -33,11 +48,46 @@ $A listen --profile bob.profile.json --limit 1
 
 サーバーの既定は `127.0.0.1:7878`。遠隔で使う場合、CLIでは `--relay https://example.test` を指定し、サーバーの手前でTLSを終端してください（SSEのプロキシバッファリングは無効にします）。招待ファイルとプロフィールは機密です。コミットせず、招待ファイルは安全な経路で渡してください。Unixでは作成時にmode 0600を指定します。
 
+## 申請から1対1の会話を始める
+
+1つのリレーで動く試作です。アカウント検索はありません。受信を希望する人だけが
+連絡用カードを作り、カードと自分のフィンガープリントを相手に伝えます。
+**フィンガープリントはカードの送付とは別の、信頼できる経路で確認**してください。
+
+```sh
+# Alice と Bob はそれぞれ手元の端末で実行
+$A contact create --identity alice.identity --name Alice
+$A contact create --identity bob.identity --name Bob
+$A contact offer --identity bob.identity --card bob.card
+# Alice: 共有された bob.card と別経路で確認した Bob のフィンガープリントを使う
+$A contact request --identity alice.identity --card bob.card --to <BobのID> --state alice.request
+# Bob: 一覧から申請IDを確認し、申請者のIDを別経路で確認してから許可する
+$A contact list --identity bob.identity
+$A contact accept --identity bob.identity --id <申請ID> --from <AliceのID> --profile bob.dm
+# Alice: 承認後、手元の申請状態から自分のDMプロフィールを作る
+$A contact open --identity alice.identity --state alice.request --profile alice.dm
+printf 'こんにちは' | $A send --profile alice.dm
+$A listen --profile bob.dm --room <上の出力にあるroom> --limit 1
+```
+
+`request`、`accept`、`open` が途中で止まった場合は、同じ引数とファイルで
+再実行できます。自分のidentity・申請状態・DMプロフィールは秘密ファイルです。
+カードは渡した相手が申請を送れるため、公開せず必要な相手だけに共有します。
+DMは許可された2人だけが参加でき、本文は2人の端末鍵で暗号化します。
+グループは従来どおり招待とルーム鍵世代を使います。DMの添付・削除・ブロック・
+複数端末の同期・公開ディレクトリは未対応です。
+
 ## 暗号化と配信
 
 1. 招待はランダムなスカラーで、ルームIDはそのRistrettoコミットメントです。参加者は秘密そのものを送らず、公開署名鍵と公開交換鍵に結びついたSchnorr知識証明で招待の所持を証明します。リレーはEd25519で署名された一度限りのチャレンジで、同じ本人が接続していることも確認します。
-2. 最初のやり取りに先立ち、CLIはルームの参加者一覧から交換用公開鍵を受け取り、参加証明をローカルで再検証します。X25519で共有値を求め、HKDF-SHA256でメッセージ・宛先ごとの鍵を導出します。本文を宛先ごとにXChaCha20-Poly1305で封印し、暗号文の集合をEd25519で署名します。公開鍵を交換する方式であり、秘密鍵や派生した共通鍵は送信しません。
+2. 最初のやり取りに先立ち、CLIはルームの参加者一覧から交換用公開鍵を受け取り、参加証明をローカルで再検証します。DMと鍵世代をまだ有効にしていないルームでは、X25519で共有値を求め、HKDF-SHA256でメッセージ・宛先ごとの鍵を導出します。本文を宛先ごとにXChaCha20-Poly1305で封印し、暗号文の集合をEd25519で署名します。公開鍵を交換する方式であり、秘密鍵や派生した共通鍵は送信しません。
 3. リレーは署名済み暗号文をSQLiteに保存してから配信します。受信側は送信者の参加証明と署名を確認し、自分宛の暗号文だけを復号します。後から参加したメンバーの鍵では、過去の会話は復号できません。
+
+### 鍵世代を使うチャット
+
+最初の `epoch-rotate` 以降、クライアントは有効なルーム鍵に紐づけて本文を1回だけ暗号化し、署名します。同時に世代が切り替わった場合は、送信CLIが新しい世代を取り直します。新規参加者に過去の世代の鍵は渡さず、離脱者には新しい鍵を渡しません。以前の本文は、従来の受信者で現在も参加中なら、アップデート後のCLIでそのまま受信できます。
+
+古いCLIは鍵世代が有効なルームで本文を送れず、新しい形式の本文を受信できません。メンバーがCLIを更新してから世代を有効化してください。鍵世代をまだ有効にしていないルームは従来の宛先別方式のままです。
 
 ## 試作の境界
 
@@ -52,6 +102,8 @@ cargo fmt --check
 cargo test --locked
 cargo build --locked
 python3 tests/cli_e2e.py
+python3 tests/group_text_e2e.py
+python3 tests/contact_e2e.py
 ```
 
 連携方法とHTTPの概要は [docs/protocol.md](docs/protocol.md) を参照してください。

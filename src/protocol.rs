@@ -49,6 +49,8 @@ pub struct Profile {
     pub signing: String,
     pub exchange: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_peer: Option<String>,
 }
 impl Profile {
     pub fn new(witness: String, label: String) -> Result<Self> {
@@ -59,6 +61,7 @@ impl Profile {
             label,
             signing: fresh(),
             exchange: fresh(),
+            dm_peer: None,
         })
     }
     fn signing(&self) -> Result<SigningKey> {
@@ -66,6 +69,25 @@ impl Profile {
     }
     fn exchange(&self) -> Result<StaticSecret> {
         Ok(StaticSecret::from(bytes(&self.exchange)?))
+    }
+    pub(crate) fn public_keys(&self) -> Result<(String, String)> {
+        Ok((
+            hex::encode(self.signing()?.verifying_key().to_bytes()),
+            hex::encode(PublicKey::from(&self.exchange()?).to_bytes()),
+        ))
+    }
+    pub(crate) fn for_dm(&self, witness: &str, peer: &str) -> Result<Self> {
+        ensure!(scalar(witness)? != Scalar::ZERO, "invalid invitation");
+        bytes::<32>(peer)?;
+        ensure!(self.id()? != peer, "DM peer cannot be self");
+        Ok(Self {
+            witness: witness.into(),
+            dm_peer: Some(peer.into()),
+            ..self.clone()
+        })
+    }
+    pub(crate) fn contact_cipher(&self, dh: &str, info: &[u8]) -> Result<XChaCha20Poly1305> {
+        pair_with_domain(self, dh, b"antikythera/contact-key/v1", info)
     }
     pub fn room(&self) -> Result<String> {
         Ok(hex::encode(
@@ -107,7 +129,7 @@ pub fn valid_label(s: &str) -> Result<()> {
     );
     Ok(())
 }
-fn fingerprint(sign: &str, dh: &str) -> String {
+pub(crate) fn fingerprint(sign: &str, dh: &str) -> String {
     hex::encode(Sha256::digest(
         [
             b"antikythera/id/v1".as_slice(),
@@ -296,12 +318,21 @@ fn aad(room: &str, id: &str, sender: &str, recipient: &str) -> Result<Vec<u8>> {
     ))?)
 }
 fn pair(me: &Profile, peer: &Member, info: &[u8]) -> Result<XChaCha20Poly1305> {
+    pair_with_domain(me, &peer.dh, b"antikythera/key/v1", info)
+}
+
+fn pair_with_domain(
+    me: &Profile,
+    public_dh: &str,
+    domain: &[u8],
+    info: &[u8],
+) -> Result<XChaCha20Poly1305> {
     let dh = me
         .exchange()?
-        .diffie_hellman(&PublicKey::from(bytes(&peer.dh)?));
+        .diffie_hellman(&PublicKey::from(bytes(public_dh)?));
     ensure!(dh.was_contributory(), "non-contributory exchange");
     let mut key = [0; 32];
-    Hkdf::<Sha256>::new(Some(b"antikythera/key/v1"), dh.as_bytes())
+    Hkdf::<Sha256>::new(Some(domain), dh.as_bytes())
         .expand(info, &mut key)
         .map_err(|_| anyhow::anyhow!("KDF failed"))?;
     Ok(XChaCha20Poly1305::new((&key).into()))

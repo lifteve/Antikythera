@@ -1,5 +1,8 @@
 mod attachment;
+mod contact;
+mod contact_cli;
 mod file_cli;
+mod group_text;
 mod objects;
 mod protocol;
 mod server;
@@ -30,6 +33,11 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Open contact requests and approve or connect a two-person room.
+    Contact {
+        #[command(subcommand)]
+        action: contact_cli::ContactAction,
+    },
     /// Run the SQLite/SSE relay.
     Serve {
         #[arg(long, default_value = "127.0.0.1:7878")]
@@ -60,6 +68,9 @@ enum Action {
     Listen {
         #[arg(long)]
         profile: PathBuf,
+        /// Explicit room ID; must match the profile.
+        #[arg(long)]
+        room: Option<String>,
         #[arg(long, default_value_t = 0)]
         after: i64,
         /// Stop after this many messages addressed to this profile.
@@ -162,6 +173,27 @@ impl Relay {
         )
         .await
     }
+    async fn text_epoch(
+        &self,
+        s: &Session,
+        number: Option<i64>,
+    ) -> Result<Option<attachment::Epoch>> {
+        let path = match number {
+            Some(n) => format!("/v1/epochs/{n}"),
+            None => "/v1/epochs/active".to_string(),
+        };
+        let resp = self
+            .http
+            .get(self.endpoint(&path)?)
+            .timeout(Duration::from_secs(15))
+            .bearer_auth(&s.token)
+            .send()
+            .await?;
+        if number.is_none() && resp.status() == reqwest::StatusCode::CONFLICT {
+            return Ok(None);
+        }
+        Ok(Some(decode(resp).await?))
+    }
     async fn members(&self, p: &Profile, s: &Session) -> Result<Vec<Member>> {
         let roster: Vec<Member> = decode(
             self.http
@@ -175,6 +207,15 @@ impl Relay {
         let room = p.room()?;
         for member in &roster {
             member.verify(&room)?;
+        }
+        if let Some(peer) = &p.dm_peer {
+            let own = p.id()?;
+            ensure!(
+                roster.len() == 2
+                    && roster.iter().any(|m| m.id == *peer)
+                    && roster.iter().any(|m| m.id == own),
+                "waiting for both pinned DM participants"
+            );
         }
         Ok(roster)
     }
@@ -213,19 +254,34 @@ fn print_json(data: &impl serde::Serialize) -> Result<()> {
     w.flush()?;
     Ok(())
 }
-async fn stream(relay: &Relay, p: &Profile, mut cursor: i64, limit: Option<usize>) -> Result<()> {
+async fn stream(
+    relay: &Relay,
+    p: &Profile,
+    selected_room: Option<&str>,
+    mut cursor: i64,
+    limit: Option<usize>,
+) -> Result<()> {
     ensure!(cursor >= 0, "cursor must be nonnegative");
+    let room = p.room()?;
+    if let Some(selected) = selected_room {
+        let _: [u8; 32] = bytes(selected)?;
+        ensure!(selected == room, "selected room does not match the profile");
+    }
+    let endpoint = match selected_room {
+        Some(_) => relay.endpoint(&format!("/v1/rooms/{room}/events"))?,
+        None => relay.endpoint("/v1/events")?,
+    };
     if limit == Some(0) {
         return Ok(());
     }
     let mut count = 0;
-    let room = p.room()?;
     let mut session = relay.session(p).await?;
     let mut retry = Duration::from_secs(1);
+    let mut epochs = std::collections::BTreeMap::<i64, attachment::Epoch>::new();
     loop {
         let response = relay
             .http
-            .get(relay.endpoint("/v1/events")?)
+            .get(endpoint.clone())
             .bearer_auth(&session.token)
             .header("last-event-id", cursor.to_string())
             .send()
@@ -245,6 +301,19 @@ async fn stream(relay: &Relay, p: &Profile, mut cursor: i64, limit: Option<usize
                             if entry.cursor <= cursor {
                                 continue;
                             }
+                            if let Some(peer) = &p.dm_peer {
+                                let own = p.id()?;
+                                ensure!(
+                                    entry.sender.id == *peer || entry.sender.id == own,
+                                    "unexpected sender for direct room"
+                                );
+                                ensure!(
+                                    entry.message.boxes.len() == 2
+                                        && entry.message.boxes.contains_key(peer)
+                                        && entry.message.boxes.contains_key(&own),
+                                    "unexpected recipients for direct room"
+                                );
+                            }
                             if let Some(plaintext) = entry.message.decrypt(p, &entry.sender)? {
                                 print_json(
                                     &serde_json::json!({"cursor":entry.cursor,"room":room,"message_id":entry.message.id,"sender":entry.sender.id,"name":entry.sender.label,"text":plaintext}),
@@ -257,7 +326,41 @@ async fn stream(relay: &Relay, p: &Profile, mut cursor: i64, limit: Option<usize
                             cursor = entry.cursor;
                             retry = Duration::from_secs(1);
                         }
+                        Some(Ok(e)) if e.event == "group-message" => {
+                            ensure!(p.dm_peer.is_none(), "direct room cannot use a group key");
+                            let entry: group_text::GroupEntry = serde_json::from_str(&e.data)?;
+                            ensure!(entry.cursor.to_string() == e.id, "SSE cursor mismatch");
+                            if entry.cursor <= cursor {
+                                continue;
+                            }
+                            let n = entry.group.epoch;
+                            if !epochs.contains_key(&n) {
+                                let epoch = relay
+                                    .text_epoch(&session, Some(n))
+                                    .await?
+                                    .context("missing group epoch")?;
+                                ensure!(epoch.number == n, "wrong group epoch");
+                                if epochs.len() >= 8 {
+                                    epochs.pop_first();
+                                }
+                                epochs.insert(n, epoch);
+                            }
+                            let plaintext = entry.group.decrypt(p, &epochs[&n], &entry.sender)?;
+                            print_json(
+                                &serde_json::json!({"cursor":entry.cursor,"room":room,"message_id":entry.group.id,"sender":entry.sender.id,"name":entry.sender.label,"text":plaintext}),
+                            )?;
+                            count += 1;
+                            if limit.is_some_and(|n| count >= n) {
+                                return Ok(());
+                            }
+                            cursor = entry.cursor;
+                            retry = Duration::from_secs(1);
+                        }
                         Some(Ok(e)) if e.event == "attachment" => {
+                            ensure!(
+                                p.dm_peer.is_none(),
+                                "direct room does not support attachments"
+                            );
                             let notice: attachment::Notice = serde_json::from_str(&e.data)?;
                             ensure!(notice.cursor.to_string() == e.id, "SSE cursor mismatch");
                             if notice.cursor <= cursor {
@@ -294,6 +397,7 @@ async fn stream(relay: &Relay, p: &Profile, mut cursor: i64, limit: Option<usize
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.action {
+        Action::Contact { action } => contact_cli::run(action, &Relay::new(&cli.relay)?).await,
         Action::Serve { bind, db } => server::run(bind, &db).await,
         Action::Invite { output } => write_secret(&output, new_invite().as_bytes()),
         Action::Join {
@@ -323,31 +427,50 @@ async fn main() -> Result<()> {
             let relay = Relay::new(&cli.relay)?;
             let ses = relay.session(&p).await?;
             for attempt in 0..3 {
-                let roster = relay.members(&p, &ses).await?;
-                let msg = Message::encrypt(&p, &roster, &data)?;
+                let epoch = if p.dm_peer.is_some() {
+                    None
+                } else {
+                    relay.text_epoch(&ses, None).await?
+                };
+                let (id, message) = if let Some(epoch) = epoch {
+                    let msg = group_text::GroupText::encrypt(&p, &epoch, &data)?;
+                    (msg.id.clone(), serde_json::to_value(msg)?)
+                } else {
+                    let roster = relay.members(&p, &ses).await?;
+                    let msg = Message::encrypt(&p, &roster, &data)?;
+                    (msg.id.clone(), serde_json::to_value(msg)?)
+                };
                 let resp = relay
                     .http
                     .post(relay.endpoint("/v1/messages")?)
                     .timeout(Duration::from_secs(15))
                     .bearer_auth(&ses.token)
-                    .json(&msg)
+                    .json(&message)
                     .send()
                     .await?;
                 if resp.status() == reqwest::StatusCode::CONFLICT && attempt < 2 {
                     continue;
                 }
                 let posted: Posted = decode(resp).await?;
-                return print_json(
-                    &serde_json::json!({"cursor":posted.cursor,"message_id":msg.id}),
-                );
+                return print_json(&serde_json::json!({"cursor":posted.cursor,"message_id":id}));
             }
             unreachable!()
         }
         Action::Listen {
             profile: path,
+            room,
             after,
             limit,
-        } => stream(&Relay::new(&cli.relay)?, &profile(&path)?, after, limit).await,
+        } => {
+            stream(
+                &Relay::new(&cli.relay)?,
+                &profile(&path)?,
+                room.as_deref(),
+                after,
+                limit,
+            )
+            .await
+        }
         Action::EpochCandidates { profile: path } => {
             file_cli::candidates(&Relay::new(&cli.relay)?, &profile(&path)?).await
         }
