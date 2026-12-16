@@ -11,11 +11,13 @@ Markdown は API 連携や運用の補助資料です。仕様を変更すると
 
 ```sh
 ael --no-daemon map
-ael --no-daemon check --strict
+ael --no-daemon check --strict --depth
 ```
 
-AEL 定義や参照を変更したら `ael --no-daemon lock` でロックを更新し、
-`ael --no-daemon check --yes --strict` で確認します。AEL の参照解決はテストの実行自体を意味しません。
+AEL 定義や参照を変更したら `ael --no-daemon lock` でロックを更新します。AEL の参照解決はテストの実行自体を意味しません。
+
+[Lean のモデル](formal/Antikythera.lean) は招待の Schnorr 所持証明の代数だけを検証します。実際の Fiat–Shamir 変換や Rust 実装の安全性を証明するものではありません。
+Lean のツールチェーン管理に elan を使う場合は、`(cd formal && lean -DwarningAsError=true Antikythera.lean)` で確認できます。
 
 ## ローカル導入
 
