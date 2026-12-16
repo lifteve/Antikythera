@@ -83,6 +83,9 @@ enum Action {
     Send {
         #[arg(long)]
         profile: PathBuf,
+        /// Explicit room ID; must match the profile.
+        #[arg(long)]
+        room: Option<String>,
     },
     /// Receive decrypted NDJSON, resuming from the last event after reconnect.
     Listen {
@@ -459,8 +462,17 @@ async fn main() -> Result<()> {
             })?;
             print_json(&serde_json::json!({"room":p.room()?,"member":p.id()?}))
         }
-        Action::Send { profile: path } => {
+        Action::Send {
+            profile: path,
+            room,
+        } => {
             let p = profile(&path)?;
+            if let Some(selected) = room {
+                ensure!(
+                    selected == p.room()?,
+                    "selected room does not match the profile"
+                );
+            }
             let mut data = Vec::new();
             std::io::stdin()
                 .take((MAX_TEXT + 1) as u64)
