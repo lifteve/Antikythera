@@ -103,3 +103,22 @@ impl.Bind(ref.interface("attachment_control")) {
 impl.Bind(ref.component("relay").operation("issue_challenge")) {
     code = [impl.symbol("make_nonce", "src/server.rs", "Issues and caches an expiring one-use challenge.")]
 }
+
+impl.Bind(ref.component("account_wire")) {
+    owns = [impl.glob("src/lib.rs"), impl.glob("src/account_protocol.rs")]
+}
+impl.Bind(ref.component("account_service")) {
+    owns = [impl.glob("src/account_server.rs"), impl.glob("src/account_store.rs")]
+}
+impl.Bind(ref.interface("account_api")) {
+    code = [
+        impl.symbol("router", "src/account_server.rs", "Composes the v2-only Axum routes."),
+        impl.symbol("approve", "src/account_server.rs", "Provides operator approval without exposing an HTTP endpoint."),
+        impl.symbol("transcript", "src/account_protocol.rs", "Binds signature purpose, nonce, key pair and proof role."),
+        impl.symbol("rotate", "src/account_server.rs", "Verifies both signatures before rotating the approved account key."),
+    ]
+    verified_by = [impl.file("src/account_server_test.rs", "Checks approval, authentication, isolation and rotation with real loopback HTTP.")]
+}
+impl.Bind(ref.invariant("stable_account_key_rotation")) {
+    verified_by = [impl.file("src/account_server_test.rs", "Checks atomic rotation, old sessions and signing key revoked, stable user ID and restart.")]
+}

@@ -85,6 +85,38 @@
         }
       }
     },
+    "invariant.stable_account_key_rotation": {
+      "verifier_files": {
+        "src/account_server_test.rs": {
+          "content_hash": "8bb027870866024e702e98802d025f11a745fd02f18e04ddecc220b4767a5b44"
+        }
+      }
+    },
+    "interface.account_api": {
+      "signatures": {
+        "crate::account_protocol::transcript": {
+          "file": "src/account_protocol.rs",
+          "signature_hash": "c58d86e03920773fa31ffb0d874477f1c7aa43f57d85535484c6fc349bee5118"
+        },
+        "crate::account_server::approve": {
+          "file": "src/account_server.rs",
+          "signature_hash": "82c66385c9d2d106e473c38a4f402c5a4979ac9052fd072342d1997529465b55"
+        },
+        "crate::account_server::rotate": {
+          "file": "src/account_server.rs",
+          "signature_hash": "fe3ee0d720580196a869ad018c4387c086d093e7cec792598cf41be759fbf371"
+        },
+        "crate::account_server::router": {
+          "file": "src/account_server.rs",
+          "signature_hash": "dfadb8bef597ea44a21a869a6b64ac6216107cef5065b7d69e42b3a22bf1b881"
+        }
+      },
+      "verifier_files": {
+        "src/account_server_test.rs": {
+          "content_hash": "8bb027870866024e702e98802d025f11a745fd02f18e04ddecc220b4767a5b44"
+        }
+      }
+    },
     "interface.attachment_control": {
       "signatures": {
         "crate::file_api::download_url": {

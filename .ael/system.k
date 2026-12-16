@@ -209,3 +209,43 @@ ael.Operation(ref.component("relay"), "publish_attachment") {
     statement = "The relay verifies stored object completeness, then atomically records encrypted attachment metadata and its notice under the current epoch."
     preserves = [ref.invariant("epoch_membership"), ref.invariant("private_attachment_bulk")]
 }
+
+ael.Component("account_wire") {
+    title = "Account wire types"
+    parent = ref.component("antikythera")
+    statement = "Shared account API DTOs and domain-separated signature transcripts contain public data only."
+}
+
+ael.Component("account_service") {
+    title = "Approved account service"
+    parent = ref.component("antikythera")
+    statement = "A dedicated Axum listener composes account routes; SQLite persists approvals, active signing keys and hashes of account session tokens."
+    uses = [ref.component("account_wire")]
+    implements = [ref.interface("account_api")]
+    satisfies = [ref.requirement("operator_approved_enrollment")]
+    preserves = [ref.invariant("stable_account_key_rotation")]
+    forbids = [ref.component("relay")]
+}
+
+ael.Requirement("operator_approved_enrollment") {
+    title = "Only approved accounts can obtain a session"
+    statement = "The relay accepts new account registrations as pending. A local operator must approve enrollment before a fresh signature can obtain an account session."
+    description = "A pending request can only check its own state by demonstrating possession. Account approval is not a network route and does not grant room membership or approve a DM."
+}
+
+ael.Invariant("stable_account_key_rotation") {
+    title = "Rotation preserves an account, not past decryption keys"
+    category = "security"
+    scope = [ref.component("account_service")]
+    statement = "An active session and one-use proofs by both old and replacement keys are required to change the signing key without changing the user ID."
+    description = "Rotation atomically retires the old signing key and every old session of the account. A retired key cannot start a new enrollment. Lost old keys have no server-side recovery. This is not rotation or recovery of the separate chat encryption keys."
+}
+
+ael.Interface("account_api") {
+    title = "Isolated account HTTP API"
+    mechanism = "api"
+    compatibility = "v2 account preview only: POST /v2/auth/challenges, /v2/registrations, /v2/registrations/status, /v2/sessions, /v2/account/keys/rotate; GET /v2/me."
+    statement = "The account service issues signed-purpose challenges, records enrollment requests, and provides approved-user sessions independent of room grants."
+    description = "The listener binds to loopback and does not mount legacy room routes. New account sessions do not authenticate v1 chat. Rotations require the account bearer as well as proofs bound to the two keys and nonce."
+    preserves = [ref.invariant("stable_account_key_rotation")]
+}
