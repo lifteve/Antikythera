@@ -1,12 +1,14 @@
 //! Axum HTTP layer for the account preview. No legacy room routes are mounted.
 use crate::{
     account_protocol::{
-        Approval, Challenge, ChallengeRequest, Proof, ProofRole, Purpose, Rotation, transcript,
+        Approval, Challenge, ChallengeRequest, Proof, ProofRole, Purpose, Registration,
+        RegistrationStatus, Rotation, transcript,
     },
     account_store::{
         self, AccountStore, StoreError, active_room_key, canonical, consume_exchange,
         exchange_record, random_hex, token_hash,
     },
+    terminal_log::Stage,
 };
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -112,6 +114,10 @@ fn router(state: App) -> Router {
 }
 
 pub async fn run(bind: SocketAddr, db: &Path) -> Result<()> {
+    run_with_logs(bind, db, false).await
+}
+
+pub async fn run_with_logs(bind: SocketAddr, db: &Path, log_stdout: bool) -> Result<()> {
     ensure!(
         bind.ip().is_loopback(),
         "account preview must bind to loopback; use a trusted HTTPS reverse proxy for remote access"
@@ -121,10 +127,13 @@ pub async fn run(bind: SocketAddr, db: &Path) -> Result<()> {
         .await
         .context("bind account listener")?;
     let app = router(app(AccountStore::open(db)?)).route("/health", get(|| async { "ok" }));
-    eprintln!(
-        "Antikythera account preview listening on {}",
-        listener.local_addr()?
-    );
+    let app = crate::terminal_log::with_http(app, log_stdout, "account");
+    let addr = listener.local_addr()?;
+    if log_stdout {
+        crate::terminal_log::emit(true, format_args!("account listening addr={addr}"));
+    } else {
+        eprintln!("Antikythera account preview listening on {addr}");
+    }
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
@@ -139,6 +148,16 @@ pub fn approve(path: &Path, registration_id: &str) -> Result<Approval> {
 }
 fn private<T: serde::Serialize>(body: T) -> impl IntoResponse {
     ([(header::CACHE_CONTROL, "no-store")], Json(body))
+}
+
+fn registration_response(registration: Registration) -> Response {
+    let stage = match registration.status {
+        RegistrationStatus::Pending => "registration_pending",
+        RegistrationStatus::Approved => "registration_approved",
+    };
+    let mut response = private(registration).into_response();
+    response.extensions_mut().insert(Stage(stage));
+    response
 }
 
 async fn challenge(
@@ -202,14 +221,14 @@ fn verify(app: &App, purpose: Purpose, req: &Proof) -> Web<()> {
 
 async fn register(State(app): State<App>, Json(req): Json<Proof>) -> Web<impl IntoResponse> {
     verify(&app, Purpose::Register, &req)?;
-    Ok(private(app.0.db.register(&req.signing_key)?))
+    Ok(registration_response(app.0.db.register(&req.signing_key)?))
 }
 async fn registration_status(
     State(app): State<App>,
     Json(req): Json<Proof>,
 ) -> Web<impl IntoResponse> {
     verify(&app, Purpose::RegistrationStatus, &req)?;
-    Ok(private(app.0.db.status(&req.signing_key)?))
+    Ok(registration_response(app.0.db.status(&req.signing_key)?))
 }
 async fn login(State(app): State<App>, Json(req): Json<Proof>) -> Web<impl IntoResponse> {
     verify(&app, Purpose::Login, &req)?;
