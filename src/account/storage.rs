@@ -142,7 +142,7 @@ mod mac {
             keychain.save(&local)?;
             local.user_id = Some("11".repeat(32));
             local.registration_id = Some("22".repeat(32));
-            local.pending_auth = Some(super::super::local::Seed::fresh());
+            local.pending_auth = Some(crate::account::local::Seed::fresh());
             let new = local.pending_auth.as_ref().unwrap().signing_public();
             keychain.save(&local)?;
             drop(local);
