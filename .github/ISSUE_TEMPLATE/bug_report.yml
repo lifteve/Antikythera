@@ -1,29 +1,28 @@
-name: Bug report / バグ報告
-description: Report an unexpected behavior in Antikythera / 不具合を報告する
+name: Bug report
+description: Report an unexpected behavior in Antikythera
 title: "[Bug]: "
 body:
   - type: markdown
     attributes:
       value: |
         Issues are for bug reports only. Do not include private messages, invites, keys, tokens, or sensitive logs.
-        Issue はバグ報告のみ。メッセージ本文・招待・鍵・トークンなどの機密情報は含めないでください。
   - type: input
     id: version
     attributes:
-      label: Version or commit / バージョンまたはコミット
-      description: Include the operating system if it matters / 必要に応じて OS も記載
+      label: Version or commit
+      description: Include the operating system if it matters
     validations:
       required: true
   - type: textarea
     id: behavior
     attributes:
-      label: Expected and actual behavior / 期待した動作と実際の動作
+      label: Expected and actual behavior
     validations:
       required: true
   - type: textarea
     id: reproduction
     attributes:
-      label: How to reproduce / 再現手順
-      description: Use a minimal example with dummy data / ダミーデータを使った最小の例
+      label: How to reproduce
+      description: Use a minimal example with dummy data
     validations:
       required: true
