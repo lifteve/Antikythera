@@ -1,5 +1,6 @@
 mod attachment;
 mod file_cli;
+mod group_text;
 mod objects;
 mod protocol;
 mod server;
@@ -162,6 +163,27 @@ impl Relay {
         )
         .await
     }
+    async fn text_epoch(
+        &self,
+        s: &Session,
+        number: Option<i64>,
+    ) -> Result<Option<attachment::Epoch>> {
+        let path = match number {
+            Some(n) => format!("/v1/epochs/{n}"),
+            None => "/v1/epochs/active".to_string(),
+        };
+        let resp = self
+            .http
+            .get(self.endpoint(&path)?)
+            .timeout(Duration::from_secs(15))
+            .bearer_auth(&s.token)
+            .send()
+            .await?;
+        if number.is_none() && resp.status() == reqwest::StatusCode::CONFLICT {
+            return Ok(None);
+        }
+        Ok(Some(decode(resp).await?))
+    }
     async fn members(&self, p: &Profile, s: &Session) -> Result<Vec<Member>> {
         let roster: Vec<Member> = decode(
             self.http
@@ -222,6 +244,7 @@ async fn stream(relay: &Relay, p: &Profile, mut cursor: i64, limit: Option<usize
     let room = p.room()?;
     let mut session = relay.session(p).await?;
     let mut retry = Duration::from_secs(1);
+    let mut epochs = std::collections::BTreeMap::<i64, attachment::Epoch>::new();
     loop {
         let response = relay
             .http
@@ -253,6 +276,35 @@ async fn stream(relay: &Relay, p: &Profile, mut cursor: i64, limit: Option<usize
                                 if limit.is_some_and(|n| count >= n) {
                                     return Ok(());
                                 }
+                            }
+                            cursor = entry.cursor;
+                            retry = Duration::from_secs(1);
+                        }
+                        Some(Ok(e)) if e.event == "group-message" => {
+                            let entry: group_text::GroupEntry = serde_json::from_str(&e.data)?;
+                            ensure!(entry.cursor.to_string() == e.id, "SSE cursor mismatch");
+                            if entry.cursor <= cursor {
+                                continue;
+                            }
+                            let n = entry.group.epoch;
+                            if !epochs.contains_key(&n) {
+                                let epoch = relay
+                                    .text_epoch(&session, Some(n))
+                                    .await?
+                                    .context("missing group epoch")?;
+                                ensure!(epoch.number == n, "wrong group epoch");
+                                if epochs.len() >= 8 {
+                                    epochs.pop_first();
+                                }
+                                epochs.insert(n, epoch);
+                            }
+                            let plaintext = entry.group.decrypt(p, &epochs[&n], &entry.sender)?;
+                            print_json(
+                                &serde_json::json!({"cursor":entry.cursor,"room":room,"message_id":entry.group.id,"sender":entry.sender.id,"name":entry.sender.label,"text":plaintext}),
+                            )?;
+                            count += 1;
+                            if limit.is_some_and(|n| count >= n) {
+                                return Ok(());
                             }
                             cursor = entry.cursor;
                             retry = Duration::from_secs(1);
@@ -323,23 +375,27 @@ async fn main() -> Result<()> {
             let relay = Relay::new(&cli.relay)?;
             let ses = relay.session(&p).await?;
             for attempt in 0..3 {
-                let roster = relay.members(&p, &ses).await?;
-                let msg = Message::encrypt(&p, &roster, &data)?;
+                let (id, message) = if let Some(epoch) = relay.text_epoch(&ses, None).await? {
+                    let msg = group_text::GroupText::encrypt(&p, &epoch, &data)?;
+                    (msg.id.clone(), serde_json::to_value(msg)?)
+                } else {
+                    let roster = relay.members(&p, &ses).await?;
+                    let msg = Message::encrypt(&p, &roster, &data)?;
+                    (msg.id.clone(), serde_json::to_value(msg)?)
+                };
                 let resp = relay
                     .http
                     .post(relay.endpoint("/v1/messages")?)
                     .timeout(Duration::from_secs(15))
                     .bearer_auth(&ses.token)
-                    .json(&msg)
+                    .json(&message)
                     .send()
                     .await?;
                 if resp.status() == reqwest::StatusCode::CONFLICT && attempt < 2 {
                     continue;
                 }
                 let posted: Posted = decode(resp).await?;
-                return print_json(
-                    &serde_json::json!({"cursor":posted.cursor,"message_id":msg.id}),
-                );
+                return print_json(&serde_json::json!({"cursor":posted.cursor,"message_id":id}));
             }
             unreachable!()
         }

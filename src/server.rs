@@ -1,7 +1,10 @@
 #[path = "file_api.rs"]
 mod file;
 
-use crate::protocol::*;
+use crate::{
+    group_text::{GroupEntry, GroupText},
+    protocol::*,
+};
 use anyhow::Context;
 use axum::{
     Json, Router,
@@ -221,62 +224,90 @@ async fn roster(State(app): State<App>, headers: HeaderMap) -> Web<Json<Vec<Memb
     let db = app.0.db.lock().map_err(db_err)?;
     Ok(Json(file::current_members(&db, &g)?))
 }
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum IncomingText {
+    Group(GroupText),
+    Legacy(Message),
+}
+
 async fn send_message(
     State(app): State<App>,
     headers: HeaderMap,
-    Json(message): Json<Message>,
+    Json(incoming): Json<IncomingText>,
 ) -> Web<Json<Posted>> {
     let g = auth(&app, &headers)?;
-    if message.sender != g.member {
-        return Err(unauthorized());
-    }
     let cursor = {
         let db = app.0.db.lock().map_err(db_err)?;
+        let active = file::current_epoch_if_allowed(&db, &g)?;
         let roster = file::current_members(&db, &g)?;
         let sender = roster
             .iter()
             .find(|m| m.id == g.member)
             .ok_or_else(unauthorized)?;
-        message.verify(&g.room, sender).map_err(|_| {
+        let invalid = |_| {
             Error(
                 StatusCode::BAD_REQUEST,
                 "invalid message signature or envelope",
             )
-        })?;
-        if message.boxes.len() != roster.len()
-            || roster.iter().any(|m| !message.boxes.contains_key(&m.id))
-        {
-            return Err(conflict());
-        }
-        let mut entry = Entry {
-            cursor: 0,
-            sender: sender.clone(),
-            message,
+        };
+        let (id, entry) = match incoming {
+            IncomingText::Legacy(message) => {
+                if message.sender != g.member {
+                    return Err(unauthorized());
+                }
+                if active.is_some()
+                    || message.boxes.len() != roster.len()
+                    || roster.iter().any(|m| !message.boxes.contains_key(&m.id))
+                {
+                    return Err(conflict());
+                }
+                message.verify(&g.room, sender).map_err(invalid)?;
+                (
+                    message.id.clone(),
+                    WireEvent::Text(Entry {
+                        cursor: 0,
+                        sender: sender.clone(),
+                        message,
+                    }),
+                )
+            }
+            IncomingText::Group(group) => {
+                if group.sender != g.member {
+                    return Err(unauthorized());
+                }
+                if active.is_none_or(|e| e.number != group.epoch) {
+                    return Err(conflict());
+                }
+                group.verify(&g.room, sender).map_err(invalid)?;
+                (
+                    group.id.clone(),
+                    WireEvent::Group(GroupEntry {
+                        cursor: 0,
+                        sender: sender.clone(),
+                        group,
+                    }),
+                )
+            }
         };
         let data = serde_json::to_string(&entry).map_err(db_err)?;
-        let written = db
-            .execute(
-                "INSERT INTO messages(room,id,entry) VALUES (?1,?2,?3)
-            ON CONFLICT(room,id) DO NOTHING",
-                params![g.room, entry.message.id, data],
-            )
-            .map_err(db_err)?;
+        let written = db.execute("INSERT INTO messages(room,id,entry) VALUES (?1,?2,?3) ON CONFLICT(room,id) DO NOTHING",
+                                 params![g.room,id,data]).map_err(db_err)?;
         if written == 0 {
             let (cursor, saved): (i64, String) = db
                 .query_row(
                     "SELECT cursor,entry FROM messages WHERE room=?1 AND id=?2",
-                    params![g.room, entry.message.id],
+                    params![g.room, id],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .map_err(db_err)?;
-            let saved: Entry = serde_json::from_str(&saved).map_err(db_err)?;
-            if saved.message.sig != entry.message.sig {
+            let saved: WireEvent = serde_json::from_str(&saved).map_err(db_err)?;
+            if saved.text_signature() != entry.text_signature() {
                 return Err(Error(StatusCode::CONFLICT, "message ID reused"));
             }
             cursor
         } else {
-            entry.cursor = db.last_insert_rowid();
-            entry.cursor
+            db.last_insert_rowid()
         }
     };
     let _ = app.0.updates.send(());
@@ -286,18 +317,28 @@ async fn send_message(
 #[serde(untagged)]
 enum WireEvent {
     Text(Entry),
+    Group(GroupEntry),
     Attachment(crate::attachment::Notice),
 }
 impl WireEvent {
     fn cursor(&self) -> i64 {
         match self {
             Self::Text(e) => e.cursor,
+            Self::Group(e) => e.cursor,
             Self::Attachment(e) => e.cursor,
+        }
+    }
+    fn text_signature(&self) -> Option<&str> {
+        match self {
+            Self::Text(e) => Some(&e.message.sig),
+            Self::Group(e) => Some(&e.group.sig),
+            Self::Attachment(_) => None,
         }
     }
     fn event_type(&self) -> &'static str {
         match self {
             Self::Text(_) => "message",
+            Self::Group(_) => "group-message",
             Self::Attachment(_) => "attachment",
         }
     }
@@ -321,6 +362,12 @@ fn read_batch(app: &App, grant: &Grant, after: i64) -> Web<(i64, Vec<WireEvent>)
                 if e.message.boxes.contains_key(&grant.member) {
                     e.cursor = id;
                     results.push(WireEvent::Text(e));
+                }
+            }
+            WireEvent::Group(mut e) => {
+                if file::epoch_member(&db, grant, e.group.epoch)? {
+                    e.cursor = id;
+                    results.push(WireEvent::Group(e));
                 }
             }
             WireEvent::Attachment(mut e) => {
