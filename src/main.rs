@@ -1,4 +1,6 @@
 mod attachment;
+mod contact;
+mod contact_cli;
 mod file_cli;
 mod group_text;
 mod objects;
@@ -31,6 +33,11 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Open contact requests and approve or connect a two-person room.
+    Contact {
+        #[command(subcommand)]
+        action: contact_cli::ContactAction,
+    },
     /// Run the SQLite/SSE relay.
     Serve {
         #[arg(long, default_value = "127.0.0.1:7878")]
@@ -201,6 +208,15 @@ impl Relay {
         for member in &roster {
             member.verify(&room)?;
         }
+        if let Some(peer) = &p.dm_peer {
+            let own = p.id()?;
+            ensure!(
+                roster.len() == 2
+                    && roster.iter().any(|m| m.id == *peer)
+                    && roster.iter().any(|m| m.id == own),
+                "waiting for both pinned DM participants"
+            );
+        }
         Ok(roster)
     }
 }
@@ -285,6 +301,19 @@ async fn stream(
                             if entry.cursor <= cursor {
                                 continue;
                             }
+                            if let Some(peer) = &p.dm_peer {
+                                let own = p.id()?;
+                                ensure!(
+                                    entry.sender.id == *peer || entry.sender.id == own,
+                                    "unexpected sender for direct room"
+                                );
+                                ensure!(
+                                    entry.message.boxes.len() == 2
+                                        && entry.message.boxes.contains_key(peer)
+                                        && entry.message.boxes.contains_key(&own),
+                                    "unexpected recipients for direct room"
+                                );
+                            }
                             if let Some(plaintext) = entry.message.decrypt(p, &entry.sender)? {
                                 print_json(
                                     &serde_json::json!({"cursor":entry.cursor,"room":room,"message_id":entry.message.id,"sender":entry.sender.id,"name":entry.sender.label,"text":plaintext}),
@@ -298,6 +327,7 @@ async fn stream(
                             retry = Duration::from_secs(1);
                         }
                         Some(Ok(e)) if e.event == "group-message" => {
+                            ensure!(p.dm_peer.is_none(), "direct room cannot use a group key");
                             let entry: group_text::GroupEntry = serde_json::from_str(&e.data)?;
                             ensure!(entry.cursor.to_string() == e.id, "SSE cursor mismatch");
                             if entry.cursor <= cursor {
@@ -327,6 +357,10 @@ async fn stream(
                             retry = Duration::from_secs(1);
                         }
                         Some(Ok(e)) if e.event == "attachment" => {
+                            ensure!(
+                                p.dm_peer.is_none(),
+                                "direct room does not support attachments"
+                            );
                             let notice: attachment::Notice = serde_json::from_str(&e.data)?;
                             ensure!(notice.cursor.to_string() == e.id, "SSE cursor mismatch");
                             if notice.cursor <= cursor {
@@ -363,6 +397,7 @@ async fn stream(
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.action {
+        Action::Contact { action } => contact_cli::run(action, &Relay::new(&cli.relay)?).await,
         Action::Serve { bind, db } => server::run(bind, &db).await,
         Action::Invite { output } => write_secret(&output, new_invite().as_bytes()),
         Action::Join {
@@ -392,7 +427,12 @@ async fn main() -> Result<()> {
             let relay = Relay::new(&cli.relay)?;
             let ses = relay.session(&p).await?;
             for attempt in 0..3 {
-                let (id, message) = if let Some(epoch) = relay.text_epoch(&ses, None).await? {
+                let epoch = if p.dm_peer.is_some() {
+                    None
+                } else {
+                    relay.text_epoch(&ses, None).await?
+                };
+                let (id, message) = if let Some(epoch) = epoch {
                     let msg = group_text::GroupText::encrypt(&p, &epoch, &data)?;
                     (msg.id.clone(), serde_json::to_value(msg)?)
                 } else {

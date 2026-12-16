@@ -41,3 +41,33 @@ shown by `join`; it is not the secret invitation. The selected room must match
 the profile and server grant. Keep a separate cursor for each relay, room and
 profile identity. The short form without `--room` still listens to the
 profile's room.
+
+
+## Signed contacts and direct rooms
+
+`POST /v1/contacts` uses the existing one-use challenge endpoint with a **separate**
+signed contact command domain. No bearer token is needed for this endpoint: the
+signature authenticates the nonce, account and operation. Contact cards sign the
+public identity, relay URL and unlisted request handle. There is no account
+search. The CLI pins recipient and requester fingerprints before creating or
+accepting a request; a signed display name is self-asserted.
+
+A signed request proves possession of the invitation before it reserves the
+direct room, without revealing the invitation. The relay stores
+only the invite's public room commitment, signed participant identifiers and
+encrypted invite. The CLI encrypts the random witness for the recipient under
+a separate X25519/HKDF/XChaCha20-Poly1305 domain. Only that recipient can approve.
+Approval is signed and covers the request ID, room, both IDs and original
+request signature. The requester verifies it before making a DM profile.
+The server will grant a session only to the two approved identities, even if a
+third party learns the invite. Direct rooms reject group key activation and
+reuse the legacy signed pairwise text format. A DM client pins the peer and
+checks the roster before encrypting.
+
+The sender saves the signed request and private witness before submission;
+the receiver saves its DM profile before posting approval. The same request ID,
+approval and matching files can be replayed using fresh challenges after an
+interruption. A direct room does not send until both participants connect.
+The relay sees contact and conversation metadata. Static identity keys do
+not give forward secrecy. This opt-in prototype has inbox/storage caps;
+there is no automated abuse response, request expiration, or remote revocation.

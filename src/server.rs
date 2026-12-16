@@ -1,3 +1,5 @@
+#[path = "contact_api.rs"]
+mod contacts;
 #[path = "file_api.rs"]
 mod file;
 
@@ -92,6 +94,7 @@ pub async fn run(bind: SocketAddr, db: &Path) -> anyhow::Result<()> {
     ",
     )?;
     file::migrate(&db)?;
+    contacts::migrate(&db)?;
     let (updates, _) = broadcast::channel(128);
     let app = App(Arc::new(Store {
         db: Mutex::new(db),
@@ -108,6 +111,7 @@ pub async fn run(bind: SocketAddr, db: &Path) -> anyhow::Result<()> {
         .route("/v1/events", get(feed))
         .route("/v1/rooms/{room}/events", get(room_feed))
         .merge(file::routes())
+        .merge(contacts::routes())
         .layer(DefaultBodyLimit::max(192 * 1024))
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(bind)
@@ -132,16 +136,18 @@ async fn make_nonce(State(app): State<App>) -> Web<Json<Nonce>> {
         .insert(nonce.clone(), Instant::now() + NONCE_TTL);
     Ok(Json(Nonce { nonce }))
 }
-async fn register(State(app): State<App>, Json(req): Json<Auth>) -> Web<Json<Session>> {
+fn consume_nonce(app: &App, nonce: &str) -> Web<()> {
+    let mut a = app.0.auth.lock().map_err(db_err)?;
+    if a.challenges
+        .remove(nonce)
+        .is_none_or(|t| t <= Instant::now())
     {
-        let mut a = app.0.auth.lock().map_err(db_err)?;
-        if a.challenges
-            .remove(&req.nonce)
-            .is_none_or(|t| t <= Instant::now())
-        {
-            return Err(unauthorized());
-        }
+        return Err(unauthorized());
     }
+    Ok(())
+}
+async fn register(State(app): State<App>, Json(req): Json<Auth>) -> Web<Json<Session>> {
+    consume_nonce(&app, &req.nonce)?;
     req.member.verify(&req.room).map_err(|_| unauthorized())?;
     let signed = auth_bytes(&req.room, &req.member.id, &req.nonce).map_err(|_| unauthorized())?;
     req.member
@@ -154,6 +160,7 @@ async fn register(State(app): State<App>, Json(req): Json<Auth>) -> Web<Json<Ses
     }
     {
         let db = app.0.db.lock().map_err(db_err)?;
+        contacts::require_room_join(&db, &req.room, &req.member.id)?;
         let count: i64 = db
             .query_row(
                 "SELECT count(*) FROM members WHERE room=?1",
@@ -242,6 +249,12 @@ async fn send_message(
         let db = app.0.db.lock().map_err(db_err)?;
         let active = file::current_epoch_if_allowed(&db, &g)?;
         let roster = file::current_members(&db, &g)?;
+        if contacts::is_direct(&db, &g.room)? && roster.len() != 2 {
+            return Err(Error(
+                StatusCode::CONFLICT,
+                "waiting for both direct room participants",
+            ));
+        }
         let sender = roster
             .iter()
             .find(|m| m.id == g.member)
@@ -346,6 +359,7 @@ impl WireEvent {
 }
 fn read_batch(app: &App, grant: &Grant, after: i64) -> Web<(i64, Vec<WireEvent>)> {
     let db = app.0.db.lock().map_err(db_err)?;
+    contacts::require_room_join(&db, &grant.room, &grant.member)?;
     file::current_epoch_if_allowed(&db, grant)?;
     let mut stmt=db.prepare("SELECT cursor,entry FROM messages WHERE room=?1 AND cursor>?2 ORDER BY cursor LIMIT 50").map_err(db_err)?;
     let rows = stmt
@@ -421,6 +435,7 @@ async fn feed_for(
     }
     {
         let db = app.0.db.lock().map_err(db_err)?;
+        contacts::require_room_join(&db, &g.room, &g.member)?;
         file::current_epoch_if_allowed(&db, &g)?;
     }
     let mut updates = app.0.updates.subscribe();

@@ -147,6 +147,7 @@ fn editor_grant(db: &Connection, g: &Grant) -> Web<()> {
 async fn editor(State(app): State<App>, head: HeaderMap) -> Web<Json<Editor>> {
     let g = auth(&app, &head)?;
     let db = app.0.db.lock().map_err(db_err)?;
+    super::contacts::require_group(&db, &g.room)?;
     editor_grant(&db, &g)?;
     let active = epoch(&db, &g.room, None)?.map_or(0, |e| e.number);
     Ok(Json(Editor {
@@ -162,6 +163,7 @@ async fn rotate(State(app): State<App>, head: HeaderMap, Json(e): Json<Epoch>) -
     }
     {
         let mut db = app.0.db.lock().map_err(db_err)?;
+        super::contacts::require_group(&db, &g.room)?;
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(db_err)?;
