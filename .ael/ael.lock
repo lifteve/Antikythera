@@ -17,7 +17,7 @@
     "requirement.direct_attachment_objects": {
       "verifier_files": {
         "tests/attachments_e2e.py": {
-          "content_hash": "c75058c2d36862867e3ee3be5b6f9b8b3a75451cf095e5709f82b98860d1b7cc"
+          "content_hash": "cab9809449802bf8bd371fc8733e6a9b906eecef9a04fe68999130de128b131b"
         }
       }
     },
@@ -78,7 +78,7 @@
     "invariant.epoch_membership": {
       "verifier_files": {
         "tests/attachments_e2e.py": {
-          "content_hash": "c75058c2d36862867e3ee3be5b6f9b8b3a75451cf095e5709f82b98860d1b7cc"
+          "content_hash": "cab9809449802bf8bd371fc8733e6a9b906eecef9a04fe68999130de128b131b"
         },
         "tests/group_text_e2e.py": {
           "content_hash": "4dd991bf79c1fecda4910ab265e17543d9e9903e18c7735a176bdfb3ab659234"
@@ -88,7 +88,7 @@
     "invariant.managed_group_two_gates": {
       "verifier_files": {
         "src/managed_rooms_test.rs": {
-          "content_hash": "d51bea881f7a344285278c43fe179470aa8e450d48116c4cdffbf16346f139a9"
+          "content_hash": "256b35e208a6a483139c87a107cab7657210924e5a4b682bfe35664e34d3918c"
         },
         "tests/v2_mcp_e2e.py": {
           "content_hash": "b157df1adba649641d6d448b933444e722c5118d43fcc00cff7dcb33869465c3"
@@ -98,7 +98,7 @@
     "invariant.private_attachment_bulk": {
       "verifier_files": {
         "tests/attachments_e2e.py": {
-          "content_hash": "c75058c2d36862867e3ee3be5b6f9b8b3a75451cf095e5709f82b98860d1b7cc"
+          "content_hash": "cab9809449802bf8bd371fc8733e6a9b906eecef9a04fe68999130de128b131b"
         }
       }
     },
@@ -190,7 +190,7 @@
       },
       "verifier_files": {
         "tests/attachments_e2e.py": {
-          "content_hash": "c75058c2d36862867e3ee3be5b6f9b8b3a75451cf095e5709f82b98860d1b7cc"
+          "content_hash": "cab9809449802bf8bd371fc8733e6a9b906eecef9a04fe68999130de128b131b"
         }
       }
     },
@@ -215,7 +215,7 @@
       },
       "verifier_files": {
         "src/managed_rooms_test.rs": {
-          "content_hash": "d51bea881f7a344285278c43fe179470aa8e450d48116c4cdffbf16346f139a9"
+          "content_hash": "256b35e208a6a483139c87a107cab7657210924e5a4b682bfe35664e34d3918c"
         },
         "tests/v2_mcp_e2e.py": {
           "content_hash": "b157df1adba649641d6d448b933444e722c5118d43fcc00cff7dcb33869465c3"

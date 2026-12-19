@@ -255,9 +255,14 @@ async fn approved_accounts_and_room_memberships_compose_over_http() -> Result<()
             .status(),
         StatusCode::UNAUTHORIZED
     );
+    assert_eq!(bob_room.remaining_ms, Some(120_000));
+    let mut previous = 120_000;
     for _ in 0..70 {
         let relogin: ap::Session = f.login(&old).await?.error_for_status()?.json().await?;
         let next = f.room_session(&bob, &relogin).await?;
+        let remaining = next.remaining_ms.unwrap();
+        assert!(remaining <= previous && remaining < 120_000);
+        previous = remaining;
         assert_eq!(next.token, bob_room.token); // successful exchange preserves existing live grants
     }
     {

@@ -22,6 +22,10 @@ BIN = str(Path("target/debug/antikythera").resolve())
 ACCESS, SECRET = "sample-access", "fixture-only-secret"
 STORED = {}
 COUNTS = Counter()
+GETS = Counter()
+PAUSE_GET = None
+GET_ENTERED = threading.Event()
+GET_RELEASED = threading.Event()
 LOCK = threading.Lock()
 FAIL_INDEX = None
 BLOCK_HEAD = None
@@ -97,6 +101,12 @@ class S3(BaseHTTPRequestHandler):
         self.send_header("X-Amz-Meta-Sha256", digest)
         self.end_headers()
         if method == "GET":
+            if path.path == PAUSE_GET:
+                GET_ENTERED.set()
+                assert GET_RELEASED.wait(30)
+                self.close_connection = True
+                return
+            GETS[path.path] += 1
             self.wfile.write(blob)
 
     def do_PUT(self):
@@ -191,6 +201,53 @@ def main():
             assert COUNTS[p0]==1 and COUNTS[p1]==1
             assert cli(base,"download","--profile",carol,"--id",transfer,"--output",root/"denied",ok=False)
             assert cli(base,"download","--profile",dave,"--id",old["attachment_id"],"--output",root/"no-history",ok=False)
+            def interrupt_download(profile, directory):
+                global PAUSE_GET
+                directory.mkdir()
+                output = directory / "received"
+                args = ["download", "--profile", profile, "--id", transfer, "--output", output]
+                PAUSE_GET = p1
+                GET_ENTERED.clear()
+                GET_RELEASED.clear()
+                child = subprocess.Popen([BIN, "--relay", base, *args], stdout=subprocess.PIPE)
+                try:
+                    assert GET_ENTERED.wait(30)
+                    assert not output.exists()
+                    cache, = directory.glob(".antikythera-download-*")
+                    checkpoint, = cache.iterdir()
+                    assert checkpoint.read_bytes() == STORED[p0][0]
+                    if os.name == "posix":
+                        assert cache.stat().st_mode & 0o077 == 0
+                        assert checkpoint.stat().st_mode & 0o077 == 0
+                    assert "cache busy" in cli(base, *args, ok=False)
+                finally:
+                    child.kill()
+                    child.wait(timeout=5)
+                    PAUSE_GET = None
+                    GET_RELEASED.set()
+                assert not output.exists()
+                return args, checkpoint
+
+            retry, checkpoint = interrupt_download(bob, root / "resume")
+            assert (GETS[p0], GETS[p1]) == (1, 0)
+            got = cli(base, *retry)
+            assert (GETS[p0], GETS[p1]) == (1, 1)
+            assert got["sha256"] == hashlib.sha256(original).hexdigest()
+            assert retry[-1].read_bytes() == original and not checkpoint.parent.exists()
+            assert "already exists" in cli(base, *retry, ok=False)
+            assert retry[-1].read_bytes() == original
+
+            damaged, checkpoint = interrupt_download(bob, root / "damaged")
+            with checkpoint.open("r+b") as cache:
+                cache.write(bytes([STORED[p0][0][0] ^ 1]))
+            cli(base, *damaged)
+            assert (GETS[p0], GETS[p1]) == (3, 2)
+            assert damaged[-1].read_bytes() == original
+            revoked, checkpoint = interrupt_download(dave, root / "revoked")
+            # A different profile in the same directory must not consume Dave's cache.
+            cli(base, "download", "--profile", bob, "--id", transfer,
+                "--output", checkpoint.parent.parent / "other")
+            assert (GETS[p0], GETS[p1]) == (5, 3) and checkpoint.exists()
             cli(base,"download","--profile",dave,"--id",transfer,"--output",root/"file")
             assert (root/"file").read_bytes()==original
             assert cli(base,"attach","--profile",alice,"--file",src,"--resume",state)["already_published"]
@@ -231,6 +288,10 @@ def main():
             assert cli(base,"download","--profile",dave,"--id",rid,"--output",root/"race-denied",ok=False)
             cli(base,"download","--profile",bob,"--id",rid,"--output",root/"race-received")
             assert (root/"race-received").read_bytes()==race_src.read_bytes()
+            before = GETS.copy()
+            assert "403" in cli(base, *revoked, ok=False)
+            assert GETS == before and not revoked[-1].exists()
+            print("PASS: killed download, authenticated resume, private cache, exclusion, corruption recovery, profile separation, no overwrite, revoked access")
             print("PASS: signed direct PUT/GET, interrupted 2-chunk resume, changed source rejected, epoch join/removal/history and publish race, ciphertext-only SQLite and single SSE event, corrupt download atomicity")
         finally:
             relay.terminate()

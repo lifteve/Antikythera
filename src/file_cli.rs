@@ -103,6 +103,82 @@ fn source(file: &Path) -> Result<File> {
     ensure!(f.metadata()?.is_file(), "source must be a regular file");
     Ok(f)
 }
+// Only relay control requests use this wrapper. Object leases have their own
+// lifetime and must never receive a room bearer.
+struct TransferSession<'a> {
+    relay: &'a Relay,
+    profile: &'a Profile,
+    grant: TransferGrant,
+}
+impl<'a> TransferSession<'a> {
+    async fn new(relay: &'a Relay, profile: &'a Profile) -> Result<Self> {
+        let grant = TransferGrant::new(relay.session(profile).await?, relay.managed())?;
+        Ok(Self {
+            relay,
+            profile,
+            grant,
+        })
+    }
+    async fn send(&mut self, request: reqwest::RequestBuilder) -> Result<Response> {
+        self.grant
+            .send(request, || self.relay.session(self.profile))
+            .await
+    }
+}
+struct TransferGrant {
+    token: String,
+    expires: Option<std::time::Instant>,
+}
+impl TransferGrant {
+    fn new(session: Session, managed: bool) -> Result<Self> {
+        // An old relay gives no reuse information. Its maximum lifetime
+        // is the only time bound we can safely use in that case.
+        let expires = if managed {
+            let ms = session.remaining_ms.unwrap_or(120_000);
+            ensure!(ms <= 120_000, "invalid managed room grant lifetime");
+            Some(std::time::Instant::now() + Duration::from_millis(ms))
+        } else {
+            None
+        };
+        Ok(Self {
+            token: session.token,
+            expires,
+        })
+    }
+    async fn send(
+        &mut self,
+        request: reqwest::RequestBuilder,
+        renew: impl AsyncFnOnce() -> Result<Session>,
+    ) -> Result<Response> {
+        let Some(deadline) = self.expires else {
+            return Ok(request.bearer_auth(&self.token).send().await?);
+        };
+        let first = request
+            .try_clone()
+            .context("attachment control request is not replayable")?;
+        let response = first.bearer_auth(&self.token).send().await?;
+        if response.status() != StatusCode::UNAUTHORIZED || std::time::Instant::now() < deadline {
+            return Ok(response);
+        }
+        // Allocation and publish authorize before committing. A lost response,
+        // generic proxy error, forbidden membership or second 401 is terminal.
+        let rejected = response.error_for_status_ref().unwrap_err();
+        if response.json::<serde_json::Value>().await.ok()
+            != Some(serde_json::json!({"error":"authentication failed"}))
+        {
+            return Err(rejected.into());
+        }
+        let fresh = Self::new(renew().await?, true)?;
+        ensure!(
+            fresh.token != self.token
+                && fresh.expires.is_some_and(|t| t > std::time::Instant::now()),
+            "room grant was not renewed"
+        );
+        *self = fresh;
+        Ok(request.bearer_auth(&self.token).send().await?)
+    }
+}
+
 pub(super) async fn attach(
     relay: &Relay,
     profile: &Profile,
@@ -152,15 +228,16 @@ pub(super) async fn attach(
     let plan = &state.plan;
     let key = bytes(&state.key)?;
     let room = profile.room()?;
-    let session = relay.session(profile).await?;
+    let mut session = TransferSession::new(relay, profile).await?;
     let started: Started = decode(
-        relay
-            .http
-            .post(relay.endpoint("/v1/attachments")?)
-            .bearer_auth(&session.token)
-            .json(plan)
-            .timeout(Duration::from_secs(15))
-            .send()
+        session
+            .send(
+                relay
+                    .http
+                    .post(relay.endpoint("/v1/attachments")?)
+                    .json(plan)
+                    .timeout(Duration::from_secs(15)),
+            )
             .await?,
     )
     .await?;
@@ -177,13 +254,17 @@ pub(super) async fn attach(
         let ciphertext = a::chunk(&key, &room, plan, index, &plaintext, true)?;
         let spec = ChunkSpec::from_cipher(&ciphertext);
         let lease: UploadUrl = decode(
-            relay
-                .http
-                .post(relay.endpoint(&format!("/v1/attachments/{}/chunks/{index}", plan.id))?)
-                .bearer_auth(&session.token)
-                .timeout(Duration::from_secs(35))
-                .json(&spec)
-                .send()
+            session
+                .send(
+                    relay
+                        .http
+                        .post(
+                            relay
+                                .endpoint(&format!("/v1/attachments/{}/chunks/{index}", plan.id))?,
+                        )
+                        .timeout(Duration::from_secs(35))
+                        .json(&spec),
+                )
                 .await?,
         )
         .await?;
@@ -202,11 +283,11 @@ pub(super) async fn attach(
         input.read(&mut [0])? == 0,
         "source grew; use a new upload state"
     );
-    equivalent_for_publish(relay, &session, profile, &state, specs).await
+    equivalent_for_publish(relay, &mut session, profile, &state, specs).await
 }
 async fn equivalent_for_publish(
     relay: &Relay,
-    session: &Session,
+    session: &mut TransferSession<'_>,
     profile: &Profile,
     state: &Resume,
     chunks: Vec<ChunkSpec>,
@@ -222,12 +303,13 @@ async fn equivalent_for_publish(
     )?;
     for attempt in 0..3 {
         let epoch: Epoch = decode(
-            relay
-                .http
-                .get(relay.endpoint("/v1/epochs/active")?)
-                .bearer_auth(&session.token)
-                .timeout(Duration::from_secs(15))
-                .send()
+            session
+                .send(
+                    relay
+                        .http
+                        .get(relay.endpoint("/v1/epochs/active")?)
+                        .timeout(Duration::from_secs(15)),
+                )
                 .await?,
         )
         .await?;
@@ -252,13 +334,14 @@ async fn equivalent_for_publish(
             publication,
             chunks: chunks.clone(),
         };
-        let res = relay
-            .http
-            .post(relay.endpoint(&format!("/v1/attachments/{}/publish", plan.id))?)
-            .bearer_auth(&session.token)
-            .json(&body)
-            .timeout(Duration::from_secs(90))
-            .send()
+        let res = session
+            .send(
+                relay
+                    .http
+                    .post(relay.endpoint(&format!("/v1/attachments/{}/publish", plan.id))?)
+                    .json(&body)
+                    .timeout(Duration::from_secs(90)),
+            )
             .await?;
         if res.status() == StatusCode::CONFLICT && attempt < 2 {
             let err: serde_json::Value = res.json().await?;
@@ -281,6 +364,111 @@ async fn equivalent_for_publish(
     }
     unreachable!()
 }
+// The directory name binds the cache to the already verified publication.
+// Each complete chunk is its own checkpoint. Never trust the filename alone.
+struct DownloadCache {
+    dir: PathBuf,
+    _lock: File,
+}
+impl DownloadCache {
+    fn open(dir: PathBuf) -> Result<Self> {
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        if let Err(e) = builder.create(&dir) {
+            if e.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(e.into());
+            }
+        }
+        let meta = dir.symlink_metadata()?;
+        ensure!(meta.is_dir(), "invalid download cache directory");
+        #[cfg(unix)]
+        let lock = {
+            use std::os::unix::fs::MetadataExt;
+            ensure!(meta.mode() & 0o077 == 0, "download cache must be private");
+            let file = File::open(&dir)?;
+            file.try_lock().context("download cache busy")?;
+            let current = dir.symlink_metadata()?;
+            let held = file.metadata()?;
+            // A fresh file provides the effective owner's uid without a platform API.
+            let owner = tempfile::tempfile_in(&dir)?.metadata()?.uid();
+            ensure!(
+                current.is_dir()
+                    && current.dev() == held.dev()
+                    && current.ino() == held.ino()
+                    && held.mode() & 0o077 == 0
+                    && held.uid() == owner,
+                "invalid download cache owner or directory"
+            );
+            file
+        };
+        #[cfg(not(unix))]
+        let lock = {
+            let f = File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(dir.join("lock"))?;
+            f.try_lock().context("download cache busy")?;
+            f
+        };
+        // A kill during a checkpoint can leave an incomplete ciphertext file.
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".incoming-")
+                && entry.file_type()?.is_file()
+            {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(Self { dir, _lock: lock })
+    }
+    fn path(&self, index: usize) -> PathBuf {
+        self.dir.join(format!("{index}.chunk"))
+    }
+    fn load(&self, index: usize, expected: usize) -> Result<Option<Vec<u8>>> {
+        let path = self.path(index);
+        let meta = match path.symlink_metadata() {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        ensure!(meta.is_file(), "invalid download cache entry");
+        if meta.len() != expected as u64 {
+            return Ok(None);
+        }
+        let mut data = Vec::with_capacity(expected);
+        File::open(path)?
+            .take(expected as u64 + 1)
+            .read_to_end(&mut data)?;
+        Ok((data.len() == expected).then_some(data))
+    }
+    fn save(&self, index: usize, body: &[u8]) -> Result<()> {
+        let mut tmp = tempfile::Builder::new()
+            .prefix(".incoming-")
+            .tempfile_in(&self.dir)?;
+        tmp.write_all(body)?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(self.path(index)).map_err(|e| e.error)?;
+        Ok(())
+    }
+    fn clear(self, count: usize) -> Result<()> {
+        for index in 0..count {
+            fs::remove_file(self.path(index))?;
+        }
+        #[cfg(not(unix))]
+        fs::remove_file(self.dir.join("lock"))?;
+        fs::remove_dir(self.dir)?;
+        Ok(())
+    }
+}
+
 pub(super) async fn download(
     relay: &Relay,
     profile: &Profile,
@@ -288,29 +476,36 @@ pub(super) async fn download(
     output: &Path,
 ) -> Result<()> {
     let _: [u8; 32] = bytes(id)?;
-    ensure!(!output.exists(), "output already exists");
+    ensure!(
+        output
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+        "output already exists or is inaccessible"
+    );
     let room = profile.room()?;
-    let session = relay.session(profile).await?;
+    let mut session = TransferSession::new(relay, profile).await?;
     let path = format!("/v1/attachments/{id}");
     let publication: Publication = decode(
-        relay
-            .http
-            .get(relay.endpoint(&path)?)
-            .bearer_auth(&session.token)
-            .timeout(Duration::from_secs(15))
-            .send()
+        session
+            .send(
+                relay
+                    .http
+                    .get(relay.endpoint(&path)?)
+                    .timeout(Duration::from_secs(15)),
+            )
             .await?,
     )
     .await?;
     ensure!(publication.plan.id == id, "attachment ID mismatch");
     publication.verify(&room)?;
     let epoch: Epoch = decode(
-        relay
-            .http
-            .get(relay.endpoint(&format!("/v1/epochs/{}", publication.epoch))?)
-            .bearer_auth(&session.token)
-            .timeout(Duration::from_secs(15))
-            .send()
+        session
+            .send(
+                relay
+                    .http
+                    .get(relay.endpoint(&format!("/v1/epochs/{}", publication.epoch))?)
+                    .timeout(Duration::from_secs(15)),
+            )
             .await?,
     )
     .await?;
@@ -339,28 +534,42 @@ pub(super) async fn download(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let mut disk = tempfile::NamedTempFile::new_in(parent)?;
+    let scope = a::sha(&serde_json::to_vec(&(
+        "download-v1",
+        relay.base.as_str(),
+        relay.managed(),
+        profile.id()?,
+        &room,
+        id,
+        &publication,
+    ))?);
+    let cache = DownloadCache::open(parent.join(format!(".antikythera-download-{scope}")))?;
     let transfer = Transfer::new()?;
-    let mut hash = Sha256::new();
-    let mut stored = Vec::with_capacity(plan.count);
-    let mut size = 0;
     for index in 0..plan.count {
+        // Require fresh authorization even when no object GET is necessary.
         let lease: a::SignedObject = decode(
-            relay
-                .http
-                .get(relay.endpoint(&format!("{path}/chunks/{index}"))?)
-                .bearer_auth(&session.token)
-                .timeout(Duration::from_secs(15))
-                .send()
+            session
+                .send(
+                    relay
+                        .http
+                        .get(relay.endpoint(&format!("{path}/chunks/{index}"))?)
+                        .timeout(Duration::from_secs(15)),
+                )
                 .await?,
         )
         .await?;
+        let expected = plan.length(index)? as usize;
+        if cache
+            .load(index, expected)?
+            .is_some_and(|body| a::chunk(&key, &room, plan, index, &body, false).is_ok())
+        {
+            continue;
+        }
         let mut res = transfer
             .call(Method::GET, lease, None)
             .await?
             .error_for_status()
             .map_err(|e| e.without_url())?;
-        let expected = plan.length(index)? as usize;
         let mut body = Vec::with_capacity(expected);
         while let Some(buf) = res.chunk().await.map_err(|e| e.without_url())? {
             ensure!(
@@ -370,6 +579,19 @@ pub(super) async fn download(
             body.extend_from_slice(&buf);
         }
         ensure!(body.len() == expected, "truncated ciphertext");
+        a::chunk(&key, &room, plan, index, &body, false)?;
+        cache.save(index, &body)?;
+    }
+
+    // Only assemble plaintext after the entire encrypted transfer is durable.
+    let mut disk = tempfile::NamedTempFile::new_in(parent)?;
+    let mut hash = Sha256::new();
+    let mut stored = Vec::with_capacity(plan.count);
+    let mut size = 0;
+    for index in 0..plan.count {
+        let body = cache
+            .load(index, plan.length(index)? as usize)?
+            .context("download cache changed during assembly")?;
         let plaintext = a::chunk(&key, &room, plan, index, &body, false)?;
         stored.push(ChunkSpec::from_cipher(&body));
         hash.update(&plaintext);
@@ -386,7 +608,99 @@ pub(super) async fn download(
     );
     disk.as_file().sync_all()?;
     disk.persist_noclobber(output).map_err(|err| err.error)?;
+    if let Err(e) = cache.clear(plan.count) {
+        eprintln!("warning: could not clean download cache: {e}");
+    }
     print_json(
         &serde_json::json!({"attachment_id":id,"name":manifest.name,"size":size,"sha256":manifest.sha256}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Json, Router, http::HeaderMap, routing::post};
+    use std::sync::{Arc, Mutex};
+    fn session(name: &str, ms: u64) -> Session {
+        Session {
+            token: name.to_owned(),
+            remaining_ms: Some(ms),
+        }
+    }
+    #[tokio::test]
+    async fn renew_only_expired_managed_control_requests() -> Result<()> {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let log = calls.clone();
+        let app = Router::new().route(
+            "/publish",
+            post(move |headers: HeaderMap, body: String| async move {
+                log.lock().unwrap().push((
+                    headers["authorization"].to_str().unwrap().to_owned(),
+                    body.clone(),
+                ));
+                let status = if body == "removed" {
+                    StatusCode::FORBIDDEN
+                } else {
+                    StatusCode::UNAUTHORIZED
+                };
+                let message = if body == "proxy" {
+                    "other failure"
+                } else {
+                    "authentication failed"
+                };
+                (status, Json(serde_json::json!({"error":message})))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}/publish", listener.local_addr()?);
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()?;
+        let request = |body: &'static str| client.post(&url).body(body);
+        assert!(TransferGrant::new(session("invalid", 120001), true).is_err());
+        for (managed, ms, body) in [
+            (false, 0, "legacy"),
+            (true, 120000, "early"),
+            (true, 0, "removed"),
+            (true, 0, "proxy"),
+        ] {
+            let mut grant = TransferGrant::new(session("original", ms), managed)?;
+            let result = grant
+                .send(request(body), async || panic!("unexpected renewal"))
+                .await;
+            if body == "proxy" {
+                assert!(result.is_err());
+            } else {
+                assert!(result?.status().is_client_error());
+            }
+        }
+        let mut grant = TransferGrant::new(session("expired", 0), true)?;
+        assert!(
+            grant
+                .send(request("rejected"), async || bail!("login rejected"))
+                .await
+                .is_err()
+        );
+        assert!(
+            grant
+                .send(request("stale"), async || Ok(session("expired", 120000)))
+                .await
+                .is_err()
+        );
+        let result = grant
+            .send(request("same body"), async || Ok(session("fresh", 120000)))
+            .await?;
+        assert_eq!(result.status(), StatusCode::UNAUTHORIZED);
+        let rows = calls.lock().unwrap();
+        assert_eq!(rows.len(), 8);
+        assert_eq!(
+            rows[6],
+            ("Bearer expired".to_owned(), "same body".to_owned())
+        );
+        assert_eq!(rows[7], ("Bearer fresh".to_owned(), "same body".to_owned()));
+        task.abort();
+        Ok(())
+    }
 }

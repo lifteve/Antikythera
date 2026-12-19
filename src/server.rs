@@ -316,7 +316,14 @@ async fn register(
         account
     };
     if let Some(token) = reusable {
-        return Ok(Json(Session { token }));
+        // Report the original deadline. Reuse must never restart the clock.
+        let remaining = a.sessions[&token]
+            .expires
+            .saturating_duration_since(Instant::now());
+        return Ok(Json(Session {
+            token,
+            remaining_ms: Some(remaining.as_millis() as u64),
+        }));
     }
     let token = fresh();
     let ttl = if account.is_some() {
@@ -333,7 +340,10 @@ async fn register(
             account,
         },
     );
-    Ok(Json(Session { token }))
+    Ok(Json(Session {
+        token,
+        remaining_ms: app.0.managed.then_some(ttl.as_millis() as u64),
+    }))
 }
 fn bearer(headers: &HeaderMap) -> Web<&str> {
     headers

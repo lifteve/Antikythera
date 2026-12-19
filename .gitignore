@@ -7,3 +7,4 @@
 *.upload-state.json
 /.env
 /.antikythera-local/
+.antikythera-download-*/

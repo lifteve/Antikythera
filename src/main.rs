@@ -141,7 +141,7 @@ enum Action {
         #[arg(long)]
         resume: PathBuf,
     },
-    /// Download, authenticate and atomically save a file without overwriting.
+    /// Download or resume in the same directory. Authenticate before saving without overwriting.
     Download {
         #[arg(long)]
         profile: PathBuf,
@@ -240,6 +240,7 @@ impl Relay {
                 .await?;
             return Ok(Session {
                 token: session.token,
+                remaining_ms: session.remaining_ms,
             });
         }
         let nonce: Nonce = decode(

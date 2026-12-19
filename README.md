@@ -61,7 +61,7 @@ The separate `serve-account` mode previews the account API only. Authentication 
 ## Direct messages and attachments
 
 - **Direct messages:** In legacy mode, a recipient shares a contact card and the sender verifies the recipient’s fingerprint through a trusted separate channel. The recipient approves the request before either side can start a conversation. See the [DM walkthrough in Japanese](README.ja.md#申請から1対1の会話を始める) and the [protocol notes](docs/protocol.md).
-- **Attachments:** Clients encrypt 10 MiB chunks, upload directly to a private S3-compatible bucket, and resume interrupted uploads. SSE publishes an encrypted attachment notice, not the file bytes. The owner manages room key epochs; newcomers do not get prior epoch keys. Access checks cannot recall already downloaded bytes, issued keys, or unexpired presigned URLs. See [local storage setup](docs/local-development.md) and the [attachment protocol](docs/attachments.md).
+- **Attachments:** Clients encrypt 10 MiB chunks, upload directly to a private S3-compatible bucket, and resume interrupted uploads and downloads. Repeat the same `download` command to reuse verified ciphertext in the output directory. SSE publishes an encrypted attachment notice, not the file bytes. The owner manages room key epochs; newcomers do not get prior epoch keys. Access checks cannot recall already downloaded bytes, issued keys, or unexpired presigned URLs. See [local storage setup](docs/local-development.md) and the [attachment protocol](docs/attachments.md).
 - **Compatibility:** Local RustFS and an S3 fixture have been tested. Live R2 and HTTP/3 performance have not. Orphan cleanup and retention policies are not implemented.
 
 ## Security boundaries and specifications

@@ -52,8 +52,8 @@ obtained, and anonymous participation are out of scope.
    attachment announcement together. If rotation occurs during HEAD, the client
    rewraps the file secret for the new epoch; it does not re-upload the chunks.
 5. The recipient verifies the sender signature, opens the file key and
-   manifest, GETs objects directly, authenticates them in order and writes
-   plaintext one chunk at a time to a private temporary file. Size and the
+   manifest, GETs objects directly, authenticates them in order and atomically checkpoints each authenticated ciphertext chunk. After all
+   chunks arrive it authenticates them again while assembling a private file. Size and the
    complete plaintext SHA-256 must match before installing the output without
    overwriting an existing file. The relay session bearer is never sent to
    object storage, and redirects are not followed.
@@ -63,6 +63,38 @@ and opaque IDs. Do not share presigned URLs, keys or local resume files. The
 relay does not renew abandoned transfers after 24 hours. Their objects are not
 automatically collected by this prototype. The operator must manage bucket
 retention without deleting objects that still back a publication.
+
+## Restarting a download
+
+Repeat `download` in the same private output directory. Each run obtains a
+fresh relay session, checks the publication and epoch, and requests fresh
+authorization for each chunk. Only missing or invalid chunks need an object
+GET. The cache key binds the relay origin, room mode, member identity, room,
+attachment ID and signed publication including its encrypted manifest.
+The client keeps no keys or signed URLs in the cache.
+
+Allow roughly twice the file size for ciphertext and final assembly. Only
+one process can use a cache at once. Success removes it. To discard an
+interrupted download, stop the process and delete its hidden
+`.antikythera-download-<hash>` directory next to the output. Use a dedicated
+output directory for easy identification. Access revocation prevents
+resuming and does not erase local data.
+
+## Managed room grant expiry
+
+The managed relay returns the remaining room grant lifetime in milliseconds
+(`remaining_ms`) on both fresh and reused sessions. The CLI uses a monotonic
+clock and requires the relay's authentication failure response (HTTP 401)
+after expiry before exchanging fresh account and room proofs. It retries
+that control request once, including publication, without replaying the
+object transfer. A 403, failed login, second denial, storage failure or lost
+response stops the command. If the publication response was lost, rerun
+`attach` with the same resume record to check for an existing publication.
+
+Older relays omit the remaining lifetime. The client waits for the full
+120-second bound before treating a denial as expiry, so a reused grant
+may still require a manual restart. Legacy invitation-only rooms and the
+independent 300-second object URLs retain their existing behavior.
 
 ## Relay control plane
 

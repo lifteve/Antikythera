@@ -33,6 +33,9 @@ pub struct AccountInfo {
 #[derive(Deserialize)]
 pub struct RoomSession {
     pub token: String,
+    /// Remaining lifetime of this particular grant, including when reused.
+    #[serde(default)]
+    pub remaining_ms: Option<u64>,
 }
 
 pub struct AccountClient {
