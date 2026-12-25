@@ -469,6 +469,49 @@ impl DownloadCache {
     }
 }
 
+// A named temporary file survives a fatal signal. Keep the inode anonymous
+// until verification succeeds, then install it in one no-replace operation.
+#[cfg(target_os = "linux")]
+fn assembly_file(parent: &Path) -> Result<File> {
+    use rustix::fs::{Mode, OFlags, open};
+    Ok(open(
+        parent,
+        OFlags::TMPFILE | OFlags::RDWR | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .context("cannot create anonymous output; choose a directory supporting O_TMPFILE")?
+    .into())
+}
+
+#[cfg(target_os = "linux")]
+fn install_verified(file: File, output: &Path) -> Result<()> {
+    use rustix::fs::{AtFlags, CWD, linkat};
+    use std::os::fd::AsRawFd;
+    // Unprivileged processes on older kernels need the procfs form.
+    match linkat(&file, "", CWD, output, AtFlags::EMPTY_PATH) {
+        Err(rustix::io::Errno::NOENT | rustix::io::Errno::PERM) => {
+            let source = format!("/proc/self/fd/{}", file.as_raw_fd());
+            linkat(CWD, source, CWD, output, AtFlags::SYMLINK_FOLLOW)?;
+        }
+        result => result?,
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn assembly_file(parent: &Path) -> Result<File> {
+    Ok(tempfile::tempfile_in(parent)?)
+}
+
+#[cfg(target_os = "macos")]
+fn install_verified(file: File, output: &Path) -> Result<()> {
+    use rustix::fs::{CWD, CloneFlags, fclonefileat};
+    fclonefileat(&file, CWD, output, CloneFlags::empty()).context(
+        "cannot clone verified output; choose a new path on a clone-capable volume such as APFS",
+    )?;
+    Ok(())
+}
+
 pub(super) async fn download(
     relay: &Relay,
     profile: &Profile,
@@ -584,6 +627,9 @@ pub(super) async fn download(
     }
 
     // Only assemble plaintext after the entire encrypted transfer is durable.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let mut disk = assembly_file(parent)?;
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let mut disk = tempfile::NamedTempFile::new_in(parent)?;
     let mut hash = Sha256::new();
     let mut stored = Vec::with_capacity(plan.count);
@@ -606,8 +652,16 @@ pub(super) async fn download(
         a::sha(&serde_json::to_vec(&stored)?) == publication.stored_digest,
         "signed ciphertext inventory mismatch"
     );
-    disk.as_file().sync_all()?;
-    disk.persist_noclobber(output).map_err(|err| err.error)?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        disk.sync_all()?;
+        install_verified(disk, output)?;
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        disk.as_file().sync_all()?;
+        disk.persist_noclobber(output).map_err(|err| err.error)?;
+    }
     if let Err(e) = cache.clear(plan.count) {
         eprintln!("warning: could not clean download cache: {e}");
     }

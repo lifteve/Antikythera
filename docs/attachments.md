@@ -80,6 +80,25 @@ interrupted download, stop the process and delete its hidden
 output directory for easy identification. Access revocation prevents
 resuming and does not erase local data.
 
+On Linux and macOS the CLI assembles plaintext in an anonymous file. A fatal
+signal during assembly leaves no named plaintext. After verification the CLI
+creates the destination without replacing an existing file. Use a Linux
+filesystem with `O_TMPFILE` and hard-link support or a macOS volume with
+`fclonefileat` support (such as APFS). If installation fails, the encrypted
+cache stays available for retry. Other platforms still use a private named
+temporary file that can survive a forced exit. Files left by older versions
+are not automatically removed.
+
+Run `python3 -B tests/attachment_crash_e2e.py` after a debug build to test
+interruption after storage accepts a PUT and, on Linux, a fatal signal during
+assembly. The test uses a local relay and synthetic objects.
+
+The standard HTTP client allows up to 90 seconds for an entire object PUT,
+including the response. A 10 MiB chunk takes about 42 seconds at 2 Mbps.
+The 30-second read timeout still applies to downloads. If a PUT times out,
+repeat `attach` with the same resume file so the relay can check storage
+before the client sends the chunk again.
+
 ## Managed room grant expiry
 
 The managed relay returns the remaining room grant lifetime in milliseconds
