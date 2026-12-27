@@ -1,4 +1,5 @@
 /target/
+/.worktrees/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

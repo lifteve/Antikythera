@@ -4,6 +4,33 @@
 リレーの状態は `.antikythera-local/relay.sqlite`、暗号化済みチャンクは Composeの
 名前付きボリューム `object-data` に残ります。R2などの外部アカウントは不要です。
 
+## 並行開発でビルドを再利用する
+
+通常のクローンで Cargo 1.91 以降を使う場合、作業ごとに次の手順で
+最新の `origin/main` からブランチを作れます。実行には GitHub への接続が必要です。
+
+```sh
+sh scripts/worktree.sh feat/example
+cd .worktrees/feat-example
+cargo build --locked
+target/debug/antikythera --help
+```
+
+ブランチ名の `/` はディレクトリ名では `-` になります。同名の作業場所が
+存在する場合は別名を選んでください。既存の Cargo ホームと Rust を使い、
+`.worktrees/.cargo/config.toml` で中間生成物を本体の `target` に集約します。
+実行ファイルは各作業場所の `target/debug` に残ります。ソースや依存バージョン、
+機能フラグが変われば再ビルドが発生します。共有するのは信頼できるコードに限定し、
+共有キャッシュも消す `cargo clean` は他の作業中には避けてください。
+
+PR への反映と未追跡・無視ファイルの確認後、本体のルートから削除します。
+必要なローカルデータは先に退避してください。
+
+```sh
+git -C .worktrees/feat-example status --short --ignored
+git worktree remove .worktrees/feat-example
+```
+
 ## 1. 起動
 
 Git、最近の安定版Rust/Cargo、Cコンパイラ（同梱SQLite用）、Docker Engine / Docker Desktop
