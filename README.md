@@ -79,6 +79,22 @@ python3 tests/group_text_e2e.py
 python3 tests/contact_e2e.py
 ```
 
+### Check managed room permissions
+
+Run `python3 scripts/check-access.py` with Java 17+ to check [RoomAccess](formal/RoomAccess.als).
+The first run downloads Alloy 6.2.0 from Maven Central, verifies its SHA-256 and caches it
+under `~/.local/share/alloy/6.2.0/`. Subsequent runs work offline. The CLI build does not require Java.
+
+The model explores one managed room, three identities, one publication and up to seven steps.
+It treats approval as fixed and models grant expiry and account key rotation as session loss.
+Six checks look for counterexamples. Two examples require a late join and a rejoin to be reachable.
+An unexpected result exits nonzero. To inspect a trace, open the model in Alloy Analyzer.
+
+Use Alloy for combinations of roles and membership changes. Keep a small HTTP check per route
+and test behavior outside the model directly, including token validation, database persistence,
+SSE disconnects and object downloads. The model cannot revoke previously issued URLs or keys,
+and a bounded check does not prove the Rust implementation correct.
+
 ## Maintenance policy
 
 - **External pull requests are not accepted.**

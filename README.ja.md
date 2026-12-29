@@ -10,6 +10,12 @@
 
 ## 検証の範囲
 
+管理ルームの権限は Java 17 以降で `python3 scripts/check-access.py` を実行して確認できます。
+初回は Alloy 6.2.0 を取得し、SHA-256 を検証して保存します。通常のビルドには Java は不要です。
+[モデル](formal/RoomAccess.als)では、1 ルーム・3 人・添付 1 件・最大 7 ステップで、
+役割と参加状態の組み合わせを調べます。Rust 実装の正しさを保証するものではありません。
+HTTP の認可、永続化、SSE の切断、実際の転送は実装側で検証します。
+
 [Lean のモデル](formal/Antikythera.lean) は招待の Schnorr 所持証明の代数だけを検証します。実際の Fiat–Shamir 変換や Rust 実装の安全性を証明するものではありません。
 Lean のツールチェーン管理に elan を使う場合は、`(cd formal && lean -DwarningAsError=true Antikythera.lean)` で確認できます。
 
