@@ -1,5 +1,6 @@
 // Run with Node 22+ after building site/room.wasm.
 import {readFile} from "node:fs/promises";
+import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
 
 const wasm = await WebAssembly.compile(await readFile(new URL("../site/room.wasm", import.meta.url)));
@@ -61,6 +62,16 @@ assert.throws(() => guest("receive", {message:offerFile}));
 assert.deepEqual(guest("receive_file", {message:offerFile}), file);
 const data = new Uint8Array(size).fill(7);
 const id = offerFile.id;
+const fingerprint = host("fingerprint", {id});
+assert.match(fingerprint, /^[a-f0-9]{64}$/);
+assert.equal(guest("fingerprint", {id}), fingerprint);
+assert.throws(() => stranger("fingerprint", {id}));
+assert.throws(() => stranger("demo_key", {id}));
+const key = host("demo_key", {id});
+assert.equal(createHash("sha256").update(Buffer.from(key, "hex")).digest("hex"), fingerprint);
+assert(!JSON.stringify(offerFile).includes(key));
+const another = host("send_file", file);
+assert.notEqual(host("fingerprint", {id:another.id}), fingerprint);
 const sealed = host.chunk(id, 0, data);
 assert.throws(() => host.chunk(id, 0, data));
 sealed[0] ^= 1;
@@ -70,4 +81,5 @@ assert.deepEqual(guest.chunk(id, 0, sealed), data);
 const end = host.chunk(id, 1, Uint8Array.of(42));
 assert.deepEqual(guest.chunk(id, 1, end), Uint8Array.of(42));
 assert.throws(() => guest.chunk(id, 1, end));
+assert.equal(guest("demo_key", {id}), key);
 console.log("PASS: file access, bounds, encrypted metadata, tampering and ordered chunks");
