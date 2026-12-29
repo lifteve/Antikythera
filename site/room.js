@@ -11,7 +11,7 @@ function client(module) {
   });
   const call = (op, data = {}) => {
     const json = new TextEncoder().encode(JSON.stringify({...data, op}));
-    if (json.length > 65536) throw Error("Request too large");
+    if (json.length > 196608) throw Error("Request too large");
     const ptr = api.buffer();
     new Uint8Array(api.memory.buffer, ptr, json.length).set(json);
     const length = api.invoke(json.length);
@@ -37,6 +37,7 @@ function remove(id) {
   const s = session;
   s.rows.get(id)?.element.remove();
   s.rows.delete(id);
+  count(s);
   $("empty").hidden = s.rows.size > 0;
   document.title = s.host && s.rows.size ? "(" + s.rows.size + ") Join requests" : $("title").textContent;
 }
@@ -58,6 +59,7 @@ function row(id, label, actions) {
   }
   s.rows.set(id, {element, seen: Date.now()});
   $("list").append(element);
+  count(s);
   $("empty").hidden = true;
   if (s.host) document.title = "(" + s.rows.size + ") Join requests";
 }
@@ -78,6 +80,8 @@ function stop() {
   session = null;
   $("chat").close();
   $("list").replaceChildren();
+  $("empty").before($("list"));
+  $("participants").replaceChildren();
   $("log").replaceChildren();
   $("payload").textContent = $("warning").textContent = $("error").textContent = "";
   $("text").value = "";
@@ -90,7 +94,7 @@ function stop() {
 
 async function start(host, notice = "") {
   stop();
-  const s = session = {host, rows: new Map(), files: new Map(), urls: []};
+  const s = session = {host, people:new Map(), seen:new Map(), rows: new Map(), files: new Map(), urls: []};
   $("choose").hidden = true;
   $("lobby").hidden = true;
   $("error").textContent = "";
@@ -99,7 +103,7 @@ async function start(host, notice = "") {
       Uint8Array.from(atob($("wasm").textContent), c => c.charCodeAt(0))
     );
     if (s !== session) return;
-    s.bus = new BroadcastChannel("antikythera-demo-v5");
+    s.bus = new BroadcastChannel("antikythera-demo-v7");
     s.id = crypto.randomUUID();
     if (host) {
       s.me = client(compiled);
@@ -128,7 +132,8 @@ async function start(host, notice = "") {
         if (stale(s.last)) return start(host, "Connection timed out. ");
         post("ping", s.target);
       }
-      if (s.active) return;
+      if (s.target === "echo" || (!host && s.active)) return;
+      for (const [id, time] of s.seen) if (stale(time)) depart(s, id);
       if (host) post("online");
       for (const [id, item] of s.rows) if (stale(item.seen)) remove(id);
     }, 5000);
@@ -155,92 +160,162 @@ function request(id) {
 function enqueue(id, data) {
   const s = session;
   const verified = s.me("inspect", data);
-  const label = id === "echo" ? "Echo" : "Guest " + short(verified.id);
+  const echo = id === "echo";
+  if (!echo && verified.id !== id) return;
+  const label = echo ? "Echo" : "Guest " + short(id);
   row(id, label, [
     ["Approve", () => {
+      if (s.people.size >= 16) {
+        $(s.active ? "warning" : "error").textContent = "Room full (16 members).";
+        return;
+      }
       s.me("request", data);
       const approval = s.me("approve");
-      s.target = id;
-      if (id === "echo") s.echo("accept", approval);
-      else post("accepted", id, approval);
-      post("offline");
-      openChat(label);
+      remove(id);
+      if (echo) {
+        s.target = "echo";
+        s.echo("accept", approval);
+        post("offline");
+        for (const key of s.rows.keys()) remove(key);
+      } else {
+        remove("echo");
+        s.seen.set(id, Date.now());
+      }
+      publish(s, approval);
     }],
     ["Decline", () => {
-      if (id !== "echo") post("declined", id);
+      if (!echo) post("declined", id);
       remove(id);
-      $("title").focus();
     }]
   ]);
+  if (s.active) {
+    $("roster").open = true;
+    $("list").scrollIntoView({block:"nearest"});
+  }
+}
+
+function publish(s, roster) {
+  if (s.target !== "echo") {
+    for (const member of roster.members.slice(1)) post("roster", member.id, roster);
+  }
+  display(s, roster);
+}
+
+function depart(s, id) {
+  if (!s.seen.delete(id)) return;
+  publish(s, s.me("remove", {id}));
+}
+
+function count(s) {
+  $("count").textContent = "Members (" + s.people.size + ")" +
+    (s.host && s.rows.size ? " · " + s.rows.size + " pending" : "");
+}
+
+function display(s, roster) {
+  const people = new Map();
+  const nodes = roster.members.map(({id}, i) => {
+    const name = i === 0 ? "Host " + short(id) :
+      s.target === "echo" ? "Echo" : "Guest " + short(id);
+    people.set(id, name);
+    const item = document.createElement("span");
+    item.title = id;
+    item.textContent = name + (s.id === id ? " (you)" : "");
+    if (id === s.id) item.className = "self";
+    return item;
+  });
+  s.people = people;
+  $("participants").replaceChildren(...nodes);
+  count(s);
+  $("inviteMore").hidden = people.size >= 16;
+  const alone = people.size < 2;
+  $("text").disabled = $("attach").disabled = $("sample").disabled =
+    $("compose").querySelector('button[aria-label="Send"]').disabled = alone;
+  $("warning").textContent = alone ? "Waiting for another guest." : "";
+  for (const t of s.files.values()) {
+    if (t.echo) continue;
+    if (t.source) {
+      for (const id of t.recipients.keys()) if (!people.has(id)) finishPeer(s,t,id,false);
+    } else if (!people.has(t.sender)) fail(s,t);
+  }
+  if (s.active) return;
+  s.active = true;
+  s.last = Date.now();
+  s.sent = 0;
+  if (s.host) $("requests").append($("list"));
+  else s.rows.clear();
+  $("lobby").hidden = true;
+  $("roster").open = true;
+  $("admit").hidden = !s.host || s.target === "echo";
+  $("peer").textContent = "Room " + short(roster.members[0].id);
+  $("self").textContent = people.get(s.id);
+  $("avatar").textContent = s.host ? "H" : "G";
+  document.title = $("peer").textContent;
+  $("chat").showModal();
+  $("text").focus();
 }
 
 function route(s, {type, from, to, data}) {
   if (to && to !== s.id) return;
+  if (s.target === "echo") return;
   if (!s.active && !s.host && type === "online" && valid(from)) {
     row(from, "Host " + short(from), [["Request access", () => request(from)]]);
     const item = s.rows.get(from);
     if (item) item.seen = Date.now();
     return;
   }
-  if (!s.active && !s.host && type === "offline") {
-    remove(from);
-    if (from === s.target) start(false, "This room is no longer available. ");
+  if (!s.host && type === "offline") {
+    if (from === s.target) return start(false, "Host closed the room. ");
+    if (!s.active) remove(from);
     return;
   }
-  if (!s.active && s.host && type === "discover") return post("online");
+  if (s.host && type === "discover") return post("online");
   if (to !== s.id) return;
-  if (type === "ping" && (s.rows.has(from) || from === s.target)) {
-    if (s.rows.has(from)) s.rows.get(from).seen = Date.now();
-    return post("pong", from);
+  if (s.host) {
+    if (type === "hello") return post("offer", from, s.offer);
+    if (type === "join") return enqueue(from, data);
+    if (type === "cancel" || type === "left") {
+      remove(from);
+      return depart(s, from);
+    }
+    if (type === "ping" && (s.rows.has(from) || s.seen.has(from))) {
+      if (s.rows.has(from)) s.rows.get(from).seen = Date.now();
+      if (s.seen.has(from)) s.seen.set(from, Date.now());
+      return post("pong", from);
+    }
   }
-  if (s.host && !s.active) {
-    if (type === "hello") post("offer", from, s.offer);
-    if (type === "join") enqueue(from, data);
-    if (type === "cancel") remove(from);
-    return;
+  if (!s.host && from === s.target) {
+    if (type === "pong") s.last = Date.now();
+    if (type === "declined" && !s.active) return start(false, "Request declined. ");
+    if (type === "offer" && data.member.id === from && !s.guest) {
+      const join = s.me("join", {offer:data, name:"Guest"});
+      s.id = s.guest = join.member.id;
+      $("title").textContent = "Guest " + short(s.id);
+      $("status").textContent = "Waiting for approval. Switch to the Host " + short(from) + " tab and approve your guest ID.";
+      return post("join", from, join);
+    }
+    if (type === "roster" && s.guest) {
+      s.me("accept", data);
+      return display(s, data);
+    }
   }
-  if (!s.target || from !== s.target) return;
-  if (type === "pong") s.last = Date.now();
-  if (type === "left" || type === "cancel") return start(s.host, "The other tab left. ");
-  if (s.active) {
-    if (type === "message") record(s.me("receive", {message:data}), data, false);
-    else transfer(s, type, data);
-    return;
-  }
-  if (type === "declined") return start(false, "Request declined. ");
-  if (type === "offer" && data.member.id === from && !s.guest) {
-    const join = s.me("join", {offer:data, name:"Guest"});
-    s.guest = join.member.id;
-    $("title").textContent = "Guest " + short(s.guest);
-    $("status").textContent = "Waiting for approval. Switch to the Host " + short(from) + " tab and approve your guest ID.";
-    post("join", from, join);
-  }
-  if (type === "accepted" && s.guest && data.id === s.guest) {
-    s.me("accept", data);
-    openChat("Host " + short(from));
-  }
-}
-
-function openChat(label) {
-  const s = session;
-  s.active = true;
-  s.last = Date.now();
-  s.sent = 0;
-  s.rows.clear();
-  $("list").replaceChildren();
-  $("lobby").hidden = true;
-  $("peer").textContent = label;
-  $("avatar").textContent = label[0];
-  document.title = "Chat · " + label;
-  $("chat").showModal();
-  $("text").focus();
+  if (!s.active || !s.people.has(from) || from === s.id) return;
+  if ((type === "message" || type === "file") && data.sender !== from) return;
+  if (type === "message") record(s.me("receive", {message:data}), data, false);
+  else transfer(s, type, data, from);
 }
 
 function record(text, envelope, mine) {
   const bubble = document.createElement("div");
   bubble.className = "bubble";
   if (mine) bubble.classList.add("mine");
-  bubble.setAttribute("aria-label", (mine ? "You, " : $("peer").textContent + ", ") + text);
+  const author = session.people.get(envelope.sender);
+  if (!mine) {
+    const by = document.createElement("b");
+    by.className = "author";
+    by.textContent = author;
+    bubble.append(by);
+  }
+  bubble.setAttribute("aria-label", (mine ? "You, " : author + ", ") + text);
   const time = document.createElement("time");
   const now = new Date();
   time.dateTime = now.toISOString();
@@ -272,7 +347,7 @@ $("compose").onsubmit = event => {
       record(text, message, true);
       record(plain, reply, false);
     } else {
-      post("message", s.target, message);
+      for (const id of s.people.keys()) if (id !== s.id) post("message", id, message);
       record(text, message, true);
     }
     s.sent++;
@@ -467,7 +542,7 @@ async function prepare(s, t, file, message) {
       incoming.storage = t.storage;
       incoming.sentRow = t.status;
     } else {
-      post("file", s.target, message);
+      for (const id of t.recipients.keys()) post("file", id, message);
     }
   } catch { fail(s, t); }
 }
@@ -485,12 +560,20 @@ function fileRow(s, message, info, source, echo) {
   const progress = document.createElement("progress");
   progress.setAttribute("aria-label", "Transfer progress");
   progress.hidden = true;
-  row.prepend(label, status, progress);
+  row.querySelector("time").before(label, status, progress);
   const t = {id, name, size:info.size, source, echo, row, status, progress, index:0, parts:[], storage:[]};
+  t.sender = message.sender;
+  if (source && !echo) {
+    t.recipients = new Map();
+    for (const id of s.people.keys()) if (id !== s.id) t.recipients.set(id, {index:0});
+    t.total = t.recipients.size;
+    t.delivered = 0;
+  }
   t.paint = drawFlow(t, echo && !source ? s.echo : s.me, source);
   s.files.set(id, t);
   if (!source) {
     const accept = document.createElement("button");
+    accept.className = "receive";
     accept.textContent = echo ? "Receive as Echo" : "Receive file";
     row.append(accept);
     accept.onclick = async () => {
@@ -526,7 +609,7 @@ async function nextChunk(s, t) {
   try { await step(s, t, t.index, 0); } catch { return; }
   t.status.textContent = "Receiving · " + format(t.size);
   if (t.echo) sendChunk(s, t);
-  else post("pull", s.target, {id:t.id, index:t.index});
+  else post("pull", t.sender, {id:t.id, index:t.index});
 }
 
 function fail(s, t) {
@@ -539,23 +622,43 @@ function fail(s, t) {
   t.progress.hidden = true;
   s.files.delete(t.id);
   if (s.receiving === t) s.receiving = null;
-  if (!t.echo) post("failed", s.target, {id:t.id});
+  t.row.querySelector("button.receive")?.remove();
+  if (!t.echo && !t.source) post("failed", t.sender, {id:t.id});
 }
 
-async function sendChunk(s, t) {
-  if (t.reading) return;
-  t.reading = true;
+function finishPeer(s, t, id, received) {
+  if (!t.recipients.delete(id)) return;
+  if (received) t.delivered++;
+  t.status.textContent = format(t.size) + " · Received " + t.delivered + "/" + t.total;
+  if (!t.recipients.size) {
+    t.storage = [];
+    s.files.delete(t.id);
+    if (t.delivered < t.total) t.status.textContent += " · Transfer incomplete";
+  }
+}
+
+async function sendChunk(s, t, to) {
+  const peer = t.echo ? t : t.recipients.get(to);
+  if (!peer || peer.reading) return;
+  peer.reading = true;
   try {
-    const bytes = await t.storage[t.index].arrayBuffer();
+    const bytes = await t.storage[peer.index].arrayBuffer();
     if (s !== session || !s.files.has(t.id)) return;
     const data = new Uint8Array(bytes);
-    t.reading = false;
-    t.storage[t.index] = null;
-    if (t.echo) return receiveChunk(s, t, data);
-    post("block", s.target, {id:t.id, index:t.index, data});
-    t.index++;
-    updateProgress(t);
-  } catch { fail(s, t); }
+    peer.reading = false;
+    if (t.echo) {
+      t.storage[t.index] = null;
+      return receiveChunk(s, t, data);
+    }
+    if (!t.recipients.has(to)) return;
+    post("block", to, {id:t.id, index:peer.index, data});
+    peer.index++;
+  } catch {
+    if (s !== session) return;
+    if (t.echo) return fail(s,t);
+    post("failed", to, {id:t.id});
+    finishPeer(s,t,to,false);
+  }
 }
 
 function updateProgress(t, completed = t.index) {
@@ -594,26 +697,29 @@ async function receiveChunk(s, t, data) {
     s.receiving = null;
     s.files.delete(t.id);
     if (t.echo) t.sentRow.textContent = format(t.size) + " · Received";
-    else post("done", s.target, {id:t.id});
+    else post("done", t.sender, {id:t.id});
     $("log").scrollTop = $("log").scrollHeight;
   } catch { fail(s, t); }
 }
 
-function transfer(s, type, data) {
+function transfer(s, type, data, from) {
   if (type === "file") {
     fileRow(s, data, s.me("receive_file", {message:data}), null, false);
     return;
   }
   const t = s.files.get(data?.id);
   if (!t || t.echo || (t.source && !t.ready)) return;
-  if (type === "failed") return fail(s, t);
-  if (type === "done" && t.source && t.index && t.index * CHUNK >= t.size) {
-    t.status.textContent = format(t.size) + " · Received";
-    t.progress.hidden = true;
-    s.files.delete(t.id);
+  if (t.source) {
+    const peer = t.recipients.get(from);
+    if (!peer) return;
+    if (type === "failed") finishPeer(s,t,from,false);
+    if (type === "done" && peer.index === t.count) finishPeer(s,t,from,true);
+    if (type === "pull" && data.index === peer.index && peer.index < t.count) sendChunk(s,t,from);
+    return;
   }
+  if (from !== t.sender) return;
+  if (type === "failed") return fail(s,t);
   if (data.index !== t.index) return;
-  if (type === "pull" && t.source && t.index < t.count) sendChunk(s, t);
   if (type === "block" && s.receiving === t && data.data instanceof Uint8Array) {
     receiveChunk(s, t, data.data);
   }

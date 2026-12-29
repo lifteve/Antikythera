@@ -2,7 +2,7 @@
 
 Choose **Host** and open **Open Guest in a new tab** below the request list. In the guest tab, select **Request access** beside the matching host ID. Switch back to the host tab and approve the matching guest ID. The chat opens in both tabs. To try one tab, select **Try with Echo instead** and approve Echo.
 
-The host verifies pending requests before displaying them. Approving one guest closes admission to everyone else. Leave or press Escape to discard the conversation and return to the lobby.
+The host verifies pending requests before displaying them. In chat, expand **Members** to see participants. The host can use **Open another guest tab** and approve or decline requests under the list. The host signs each updated roster. Rooms support the host and up to 15 guests in the same browser profile. Each message and file offer is encrypted for the current roster. New guests do not get earlier messages or files. Each recipient downloads independently. Leaving as a guest updates the list. Leaving as host ends the room. Echo is a separate two-party exercise.
 
 Use test data only. The demo uses the Rust message code from `src/protocol.rs` and a demo-specific signed approval flow. Tabs share a security boundary. Discovery and signaling use a same-origin BroadcastChannel, visible to other tabs in the same browser profile. Messages are encrypted and keys live in memory. This demo does not connect to a relay or CLI.
 
