@@ -81,19 +81,19 @@ python3 tests/contact_e2e.py
 
 ### Check managed room permissions
 
-Run `python3 scripts/check-access.py` with Java 17+ to check [RoomAccess](formal/RoomAccess.als).
-The first run downloads Alloy 6.2.0 from Maven Central, verifies its SHA-256 and caches it
-under `~/.local/share/alloy/6.2.0/`. Subsequent runs work offline. The CLI build does not require Java.
+Run `cargo test --locked --test room_access -- --nocapture` to check the
+[Stateright model](tests/room_access.rs) and see the reachable state count.
+The standard Rust test suite includes this check. No separate runtime is required.
 
-The model explores one managed room, three identities, one publication and up to seven steps.
-It treats approval as fixed and models grant expiry and account key rotation as session loss.
-Six checks look for counterexamples. Two examples require a late join and a rejoin to be reachable.
-An unexpected result exits nonzero. To inspect a trace, open the model in Alloy Analyzer.
+The model explores one managed room, three identities and one publication, with
+fixed account approvals and no step limit. Session loss represents grant expiry
+or account key rotation. Six safety properties cover authorization and access to
+history. Two witnesses check that late joins and rejoining after removal are possible.
 
-Use Alloy for combinations of roles and membership changes. Keep a small HTTP check per route
-and test behavior outside the model directly, including token validation, database persistence,
-SSE disconnects and object downloads. The model cannot revoke previously issued URLs or keys,
-and a bounded check does not prove the Rust implementation correct.
+Use the model for combinations of roles and membership changes. Keep HTTP checks
+for route enforcement and test token binding, persistence, SSE disconnects and
+object transfers directly. A model check cannot prove the server implementation
+correct or guarantee revocation of previously issued URLs or keys.
 
 ## Maintenance policy
 

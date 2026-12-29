@@ -309,7 +309,7 @@ async fn approved_accounts_and_room_memberships_compose_over_http() -> Result<()
         StatusCode::OK
     );
     let roster = vec![owner.member()?, bob.member()?];
-    // Sample each HTTP route once. RoomAccess.als explores role/epoch combinations.
+    // Sample each HTTP route once. tests/room_access.rs explores role/epoch combinations.
     for path in [
         "/v1/events",
         "/v1/roster",
