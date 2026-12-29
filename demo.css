@@ -1,28 +1,34 @@
-[hidden] {display:none!important}
-#demo {scroll-margin-top:1rem}
-.intro {max-width:46rem; color:var(--bone)}
-.lab {display:grid; grid-template-columns:1.4fr 1fr; margin-top:1.5rem; border:1px solid var(--line)}
-.console,.wire {min-width:0; padding:clamp(1rem,3vw,2rem)}
-.console {background:var(--panel)}
-.strip,.choices,#compose {display:flex; align-items:center; gap:.8rem}
-.strip {justify-content:space-between; min-height:3.6rem; border-bottom:1px solid var(--line); padding-bottom:.8rem}
-.strip strong {color:var(--accent); font:1rem var(--mono)}
-.choices {flex-wrap:wrap}
-#demo button,#text {font:inherit; border-radius:0; min-height:44px; padding:.55rem .9rem; color:var(--paper); background:transparent; border:1px solid var(--line)}
-#demo button {font-weight:600; font-size:.9rem; cursor:pointer}
-#demo .primary {background:var(--accent); color:var(--ink)}
-#demo button:hover {border-color:var(--paper)}
-#demo :focus-visible {outline:2px solid var(--paper); outline-offset:3px}
-#demo button:disabled {opacity:.6; cursor:wait}
-#text {flex:1; min-width:0; background:var(--ink)}
-#log {overflow:auto; height:14rem; margin:1rem 0; padding-right:.5rem}
-#log p {margin:.4rem 0 .9rem; overflow-wrap:anywhere; white-space:pre-wrap}
-#log b {display:block; color:var(--accent); font: .75rem var(--mono); margin-bottom:.35rem}
-#log .mine {text-align:right}
-#log .mine b {color:var(--bone)}
-#summary {margin:.8rem 0; font-size:.9rem}
-#payload {white-space:pre-wrap; overflow-wrap:anywhere; color:var(--bone); font:.8rem/1.65 var(--mono); max-height:17rem; overflow:auto; margin-bottom:0}
-.fine {font-size:.86rem; color:var(--bone); max-width:60rem}
-#error {color:#ffb5a0; overflow-wrap:anywhere}
-#error:empty {display:none}
-@media(max-width:47rem){.lab{grid-template-columns:1fr}.wire{border-top:1px solid var(--line)}#payload{max-height:9rem}}
+dialog {
+  width: min(500px, 95%); height: min(680px, 90dvh); max-height: 100dvh;
+  border: 0; padding: 0; border-radius: 18px; color: inherit;
+  box-shadow: 0 16px 64px #102a4040;
+}
+dialog[open] { display: flex; flex-direction: column }
+dialog::backdrop { background: #11273d80 }
+.bar, form { display: flex; align-items: center; gap: 12px; padding: 12px 16px }
+.bar small { display: block; color: var(--muted) }
+#avatar, form button {
+  display: grid; place-items: center; border-radius: 50%; width: 44px; height: 44px;
+  background: #167aca; color: white; font-weight: bold; flex: none;
+}
+#leave { margin-left: auto }
+#log {
+  background: #dbe9ee; overflow: auto; flex: 1; padding: 16px;
+  display: flex; flex-direction: column; gap: 6px;
+}
+#log::before { content: ""; margin-top: auto }
+#log:empty::after { content: "Connected. Send the first message."; color: #354c5c; margin: 0 auto auto; text-align: center }
+#log p {
+  color: #122332; background: white; padding: 8px 12px; margin: 0; align-self: start;
+  box-shadow: 0 1px 2px #1232; border-radius: 16px 16px 16px 4px; overflow-wrap: anywhere; max-width: 85%;
+}
+#log .mine { background: #d9f8c7; align-self: end; border-radius: 16px 16px 4px 16px }
+time { float: right; font-size: .75rem; color: #4c645b; margin: 7px 0 0 12px }
+#inspect, #warning { padding: 0 16px; font-size: .875rem }
+pre { max-height: 18dvh; overflow: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere }
+form { padding-top: 6px; padding-bottom: max(12px, env(safe-area-inset-bottom)) }
+input { min-width: 0; flex: 1; padding: 0 16px; background: #f0f3f6; border-radius: 24px }
+form button:hover { background: var(--blue) }
+@media (max-width: 540px) {
+  dialog { width: 100%; max-width: 100%; height: 100dvh; border-radius: 0 }
+}
