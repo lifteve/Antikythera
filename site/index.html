@@ -84,7 +84,7 @@
         </nav>
       </aside>
       <details><summary>How this demo works</summary>
-        <p>Temporary identities exchange signed, encrypted messages using Rust and WebAssembly. Compare IDs before approving. Up to 16 members can chat in one browser profile. New guests only see new messages. Closing the host ends the room.</p>
+        <p>Temporary identities exchange signed, encrypted messages using Rust and WebAssembly. Compare IDs before approving. Up to 16 members can chat in one browser profile. New guests only see new messages. Closing or reloading the host tab deletes the room for everyone.</p>
         <p>Tabs communicate locally via BroadcastChannel in the same browser profile. Agent mode needs permission to operate this browser. Only grant access to the Agent tab. Use test data only. This demo keeps encrypted chunks in the sending tab until transfer or exit. Keep the host and transfer tabs open. File keys can be revealed for learning. Leaving clears the conversation.</p>
       </details>
     </section>
@@ -115,6 +115,7 @@
       <div id="participants"></div>
       <div id="requests"></div>
       <div id="offline"></div>
+      <small id="hostNotice" hidden>Closing or reloading this tab deletes the room for everyone.</small>
       <small id="agentNotice" hidden>Agents receive new room text. Their providers may process it. “Agent with files” can download new attachments.</small>
     </details>
     <div id="log" role="log" aria-label="Messages" tabindex="0"></div>

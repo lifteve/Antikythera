@@ -122,7 +122,7 @@ async function start(host, notice = "", agentSetup = false, invitation = null) {
     $("back").textContent = invitation ? "Close invitation" : "← Change role";
     $("title").textContent = host ? "Host " + short(s.id) : (agentSetup || invitation) ? "Agent" : "Guest";
     document.title = $("title").textContent;
-    $("status").textContent = notice + (host ? "Listening for guests. Keep this tab open." : "Choose a host in this browser to request access.");
+    $("status").textContent = notice + (host ? "Listening for guests. " + $("hostNotice").textContent : "Choose a host in this browser to request access.");
     $("heading").textContent = host ? "Join requests" : "Available hosts";
     $("empty").textContent = host ? "No requests yet. Open a guest tab to join." : "No hosts found. Select Host in another tab.";
     $("links").hidden = !host;
@@ -277,7 +277,7 @@ function display(s, roster) {
   $("setup").hidden = true;
   $("lobby").hidden = true;
   $("roster").open = true;
-  $("minimize").hidden = !s.host;
+  $("hostNotice").hidden = $("minimize").hidden = !s.host;
   $("peer").textContent = "Room " + short(roster.members[0].id);
   $("self").textContent = people.get(s.id);
   $("avatar").textContent = s.host ? "H" : s.invitation ? "A" : "G";
