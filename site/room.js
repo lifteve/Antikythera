@@ -43,13 +43,14 @@ function remove(id) {
   document.title = s.host && s.rows.size ? "(" + s.rows.size + ") Join requests" : $("title").textContent;
 }
 
-function row(id, label, actions) {
+function row(id, label, actions, agent = false) {
   const s = session;
   if (s.rows.has(id) || s.rows.size >= 32) return;
   const element = document.createElement("li");
   const name = document.createElement("strong");
   name.textContent = label;
   element.append(name);
+  if (s.host) element.append(badge("Pending"));
   for (const [text, fn] of actions) {
     const button = document.createElement("button");
     button.textContent = text;
@@ -58,7 +59,7 @@ function row(id, label, actions) {
     button.onclick = fn;
     element.append(button);
   }
-  s.rows.set(id, {element, seen: Date.now()});
+  s.rows.set(id, {element, agent, seen: Date.now()});
   $("list").append(element);
   count(s);
   $("empty").hidden = true;
@@ -85,10 +86,10 @@ function stop() {
   $("empty").before($("list"));
   $("participants").replaceChildren();
   $("log").replaceChildren();
-  $("payload").textContent = $("warning").textContent = $("error").textContent = "";
+  $("offline").replaceChildren();
+  $("resume").hidden = true;
+  $("warning").textContent = $("error").textContent = "";
   $("text").value = "";
-  $("inspect").hidden = true;
-  $("inspect").open = false;
   $("choose").hidden = false;
   $("lobby").hidden = true;
   document.title = "Antikythera";
@@ -102,7 +103,7 @@ async function start(host, notice = "", agentSetup = false, invitation = null) {
     $("error").textContent = notice + "Agent session closed. Open a new invitation to reconnect.";
     return;
   }
-  const s = session = {host, agentSetup, invitation, messages:[], fileAccess:invitation?.files, people:new Map(), seen:new Map(), rows: new Map(), files: new Map(), urls: []};
+  const s = session = {host, agentSetup, invitation, messages:[], fileAccess:invitation?.files, people:new Map(), offline:new Map(), seen:new Map(), rows: new Map(), files: new Map(), urls: []};
   $("choose").hidden = true;
   $("lobby").hidden = true;
   $("error").textContent = "";
@@ -180,10 +181,6 @@ function enqueue(id, data) {
   if (verified.id !== id) return;
   const agent = verified.name === "Agent" || verified.name === fileAgent;
   const label = (agent ? verified.name + " " : "Guest ") + short(id);
-  if (agent) {
-    $("agentPrivacy").hidden = false;
-    $("agentNotice").hidden = false;
-  }
   row(id, label, [
     ["Approve", () => {
       if (s.people.size >= 16) {
@@ -200,8 +197,8 @@ function enqueue(id, data) {
       post("declined", id);
       remove(id);
     }]
-  ]);
-  if (s.active) {
+  ], agent);
+  if (s.active && $("chat").open) {
     $("roster").open = true;
     $("list").scrollIntoView({block:"nearest"});
   }
@@ -218,33 +215,52 @@ function depart(s, id) {
 }
 
 function count(s) {
+  const hasAgent = s.agents?.size || [...s.rows.values()].some(item => item.agent);
+  $("agentNotice").hidden = !hasAgent;
+  if (s.host) $("agentPrivacy").hidden = !hasAgent;
   $("count").textContent = "Members (" + s.people.size + ")" +
     (s.host && s.rows.size ? " · " + s.rows.size + " pending" : "");
+}
+
+function badge(state) {
+  const label = document.createElement("span");
+  label.className = "badge " + state.toLowerCase();
+  label.textContent = state;
+  return label;
+}
+
+function memberRow(id, name, state) {
+  const item = document.createElement("div");
+  item.className = "member";
+  item.title = id;
+  item.append(document.createTextNode(name), badge(state));
+  return item;
 }
 
 function display(s, roster) {
   const people = new Map();
   s.agents = new Set(roster.members.filter(m => m.label === "Agent" || m.label === fileAgent).map(m => m.id));
-  $("agentNotice").hidden = !s.agents.size;
   s.textOnly = new Set(roster.members.filter(m => m.label === "Agent").map(m => m.id));
   const nodes = roster.members.map(({id,label}, i) => {
     const name = i === 0 ? "Host " + short(id) :
       (s.agents.has(id) ? label + " " : "Guest ") + short(id);
     people.set(id, name);
-    const item = document.createElement("span");
-    item.title = id;
-    item.textContent = name + (s.id === id ? " (you)" : "");
-    if (id === s.id) item.className = "self";
+    s.offline.delete(id);
+    const item = memberRow(id, name + (s.id === id ? " (you)" : ""), "Online");
+    if (id === s.id) item.classList.add("self");
     return item;
   });
+  // Keep only a short display history, separate from the signed delivery roster.
+  for (const [id, name] of s.people) if (!people.has(id)) s.offline.set(id, name);
+  while (s.offline.size > 16) s.offline.delete(s.offline.keys().next().value);
+  $("offline").replaceChildren(...Array.from(s.offline, ([id,name]) => memberRow(id,name,"Offline")));
   s.people = people;
   $("participants").replaceChildren(...nodes);
   count(s);
-  $("inviteAgent").hidden = $("inviteMore").hidden = people.size >= 16;
   const alone = people.size < 2;
-  $("text").disabled = $("attach").disabled = $("sample").disabled =
+  $("text").disabled = $("attach").disabled =
     $("compose").querySelector('button[aria-label="Send"]').disabled = alone;
-  $("attach").disabled = $("sample").disabled = !!s.invitation || people.size - s.textOnly.size < 2;
+  $("attach").disabled = !!s.invitation || people.size - s.textOnly.size < 2;
   if ($("attach").disabled) clearFile();
   $("warning").textContent = alone ? "Waiting for another guest." : "";
   for (const t of s.files.values()) {
@@ -261,7 +277,7 @@ function display(s, roster) {
   $("setup").hidden = true;
   $("lobby").hidden = true;
   $("roster").open = true;
-  $("admit").hidden = !s.host;
+  $("minimize").hidden = !s.host;
   $("peer").textContent = "Room " + short(roster.members[0].id);
   $("self").textContent = people.get(s.id);
   $("avatar").textContent = s.host ? "H" : s.invitation ? "A" : "G";
@@ -337,16 +353,40 @@ function record(text, envelope, mine) {
     by.textContent = author;
     bubble.append(by);
   }
-  bubble.setAttribute("aria-label", (mine ? "You, " : author + ", ") + text);
+  const body = document.createElement("div");
+  body.className = "plain";
+  body.textContent = text;
+  const encrypted = document.createElement("pre");
+  encrypted.hidden = true;
+  const meta = document.createElement("span");
+  meta.className = "meta";
+  const toggle = document.createElement("button");
+  toggle.className = "lock";
+  toggle.type = "button";
+  toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>';
+  function showEncrypted(on) {
+    body.hidden = on;
+    encrypted.hidden = !on;
+    toggle.title = on ? "Show decrypted message" : "Show encrypted message";
+    toggle.setAttribute("aria-label", toggle.title);
+    if (on && !encrypted.textContent) {
+      encrypted.textContent = Object.entries(envelope.boxes)
+        .map(([id, box]) => "To " + short(id) + "\n" + box.data).join("\n\n");
+    }
+  }
+  showEncrypted(false);
+  toggle.onclick = () => {
+    showEncrypted(encrypted.hidden);
+    toggle.scrollIntoView({block:"nearest"});
+  };
   const time = document.createElement("time");
   const now = new Date();
   time.dateTime = now.toISOString();
   time.textContent = now.toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
-  bubble.append(document.createTextNode(text), time);
+  meta.append(toggle, time);
+  bubble.append(body, encrypted, meta);
   $("log").append(bubble);
   $("log").scrollTop = $("log").scrollHeight;
-  $("inspect").hidden = false;
-  $("payload").textContent = JSON.stringify(envelope, null, 2);
   return bubble;
 }
 
@@ -354,7 +394,7 @@ $("compose").onsubmit = event => {
   event.preventDefault();
   const s = session;
   const text = $("text").value.trim();
-  const file = s?.sample || $("file").files[0];
+  const file = $("file").files[0];
   if (!s?.active || (!file && !text)) return;
   if (s.sent >= 256) {
     $("warning").textContent = "Message limit reached. Leave and start another room.";
@@ -385,10 +425,25 @@ $("back").onclick = () => {
   history.replaceState(null, "", "#demo");
   $("host").focus();
 };
+$("minimize").onclick = () => {
+  hideKeys();
+  $("chat").close();
+  $("lobby").hidden = $("resume").hidden = false;
+  $("empty").before($("list"));
+  $("resume").focus();
+};
+$("resume").onclick = () => {
+  $("lobby").hidden = $("setup").hidden = true;
+  $("requests").append($("list"));
+  $("roster").open = true;
+  $("chat").showModal();
+  $("text").focus();
+};
 $("leave").onclick = () => start(session.host, "Chat ended. ");
 $("chat").oncancel = event => {
   event.preventDefault();
-  $("leave").click();
+  if (session.host) $("minimize").click();
+  else $("leave").click();
 };
 window.addEventListener("pagehide", stop);
 const CHUNK = 10 * 1024 * 1024;
@@ -401,8 +456,6 @@ function hideKeys() {
 document.addEventListener("visibilitychange", () => { if (document.hidden) hideKeys(); });
 
 function clearFile() {
-  if (session) session.sample = null;
-  $("sample").hidden = false;
   $("file").value = "";
   $("selection").hidden = true;
   $("filename").textContent = "";
@@ -412,18 +465,8 @@ function clearFile() {
 
 $("attach").onclick = () => $("file").click();
 $("clear").onclick = clearFile;
-$("sample").onclick = () => {
-  clearFile();
-  const unit = new Blob([new Uint8Array(1024 * 1024)]);
-  session.sample = new File(Array(21).fill(unit), "demo-21MiB.bin");
-  selectFile(session.sample);
-};
-$("file").onchange = () => {
-  session.sample = null;
-  selectFile($("file").files[0]);
-};
+$("file").onchange = () => selectFile($("file").files[0]);
 function selectFile(file) {
-  $("sample").hidden = true;
   $("warning").textContent = "";
   if (!file) return clearFile();
   if (file.size > 100 * CHUNK) {
@@ -493,7 +536,7 @@ function drawFlow(t, client, upload) {
     reveal.setAttribute("aria-expanded", "true");
     timer = setTimeout(hide, 15000);
   };
-  t.row.insertBefore(view, t.row.querySelector("time"));
+  t.row.querySelector(".plain").append(view);
   counter.textContent = t.count + (t.count === 1 ? " chunk" : " chunks") + " · Up to 10 MiB each";
   return (index, phase) => {
     const done = phase === 3;
@@ -557,7 +600,7 @@ function fileRow(s, message, info, source) {
   const name = info.name.replace(/[\\/\x00-\x1f\u202a-\u202e\u2066-\u2069]/g, "_");
   const row = record("", message, !!source);
   row.classList.add("file");
-  row.removeAttribute("aria-label");
+  const body = row.querySelector(".plain");
   const label = document.createElement("b");
   label.textContent = name;
   const status = document.createElement("small");
@@ -565,7 +608,7 @@ function fileRow(s, message, info, source) {
   const progress = document.createElement("progress");
   progress.setAttribute("aria-label", "Transfer progress");
   progress.hidden = true;
-  row.querySelector("time").before(label, status, progress);
+  body.append(label, status, progress);
   const t = {id, name, size:info.size, source, row, status, progress, index:0, parts:[], storage:[]};
   t.sender = message.sender;
   if (source) {
@@ -580,7 +623,7 @@ function fileRow(s, message, info, source) {
     const accept = document.createElement("button");
     accept.className = "receive";
     accept.textContent = "Receive file";
-    row.append(accept);
+    body.append(accept);
     accept.onclick = async () => {
       if (s.receiving) {
         $("warning").textContent = "Finish the current download first.";
@@ -689,7 +732,7 @@ async function receiveChunk(s, t, data) {
       s.urls.push(link.href);
       link.download = t.name;
       link.textContent = "Download";
-      t.row.append(link);
+      t.row.querySelector(".plain").append(link);
       if (t.autoSave) link.click();
     }
     t.status.textContent = format(t.size) + (t.writer ? " · Verified and saved" : " · Verified");
@@ -740,8 +783,7 @@ function setupAgent(id) {
   $("agentFiles").onchange = () => { update(); copyInvitation(); };
   update();
   const panel = $("setup");
-  if (session.active) $("admit").append(panel);
-  else $("cancel").before(panel);
+  $("cancel").before(panel);
   panel.hidden = false;
   if (!session.host) $("status").textContent = "Selected Host " + short(id);
   copyInvitation();
@@ -759,7 +801,7 @@ async function copyInvitation() {
   if ($("command").textContent === invitation) $("copyStatus").textContent = status;
 }
 $("copyCommand").onclick = copyInvitation;
-$("agentLink").onclick = $("inviteAgent").onclick = () => setupAgent(session.id);
+$("agentLink").onclick = () => setupAgent(session.id);
 $("hideSetup").onclick = () => { $("setup").hidden = true; };
 $("agent").onclick = () => start(false, "", true);
 

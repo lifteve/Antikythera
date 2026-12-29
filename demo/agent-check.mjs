@@ -26,12 +26,16 @@ try {
   assert.equal(context.pages().length,1);
   const agents = [];
   for (const mode of ["decline","text","files"]) {
-    if (mode === "files") await host.click("#inviteAgent");
+    if (mode === "files") {
+      await host.click("#minimize");
+      await host.click("#agentLink");
+    }
     await setup.setChecked("#agentFiles",mode === "files");
     const link = await setup.getAttribute("#openAgent","href");
     assert((await setup.innerText("#command")).includes(link));
     assert.equal(await host.evaluate(() => window.copied),await host.innerText("#command"));
     assert.equal(context.pages().length,agents.length + 1);
+    if (mode === "files") await host.click("#resume");
     const tab = await context.newPage();
     await tab.goto(link);
     await tab.waitForFunction(() => window.antikythera.status().state === "ready");
@@ -47,6 +51,7 @@ try {
       continue;
     }
     if (mode === "files") await host.getByText(/Agent with files [a-f0-9]{8}/).waitFor();
+    await host.locator("#list .pending").waitFor();
     await host.click("#list .primary");
     await tab.waitForFunction(() => window.antikythera.status().state === "approved");
     agents.push(tab);
@@ -58,6 +63,15 @@ try {
   await host.fill("#text","hello agent");
   await host.press("#text","Enter");
   await files.waitForFunction(() => window.antikythera.messages().some(m => m.text === "hello agent"));
+  await host.locator("#participants .online").nth(2).waitFor();
+  const sent = host.locator(".mine .lock");
+  await sent.click();
+  await files.locator(".bubble .lock").last().click();
+  assert.equal(await host.innerText(".mine pre"), await files.locator(".bubble pre").last().innerText());
+  assert.equal(await host.isVisible(".mine .plain"),false);
+  assert.equal(await host.isVisible(".bubble:not(.mine) .plain"),true);
+  await sent.click();
+  assert.equal(await host.innerText(".mine .plain"),"hello agent");
   const input = randomBytes(21 * 1024 * 1024);
   await host.setInputFiles("#file",{name:"test.bin",mimeType:"application/octet-stream",buffer:input});
   await host.click('button[aria-label="Send"]');
@@ -67,12 +81,17 @@ try {
   assert.equal(offer.size,input.length);
   assert.deepEqual(await text.evaluate(() => window.antikythera.files()),[]);
   await assert.rejects(text.evaluate(id => window.antikythera.download(id),offer.id),/Unavailable/);
+  await files.click(".file .lock");
+  assert.equal(await files.isVisible(".receive"),false);
+  assert.match(await files.innerText(".file pre"),/^To [a-f0-9]{8}\n[a-f0-9]+/);
+  await files.click(".file .lock");
   const [saved] = await Promise.all([files.waitForEvent("download"),
     files.evaluate(id => window.antikythera.download(id),offer.id)]);
   const hash = bytes => createHash("sha256").update(bytes).digest("hex");
   assert.equal(hash(readFileSync(await saved.path())),hash(input));
   assert.equal(saved.suggestedFilename(),offer.name);
   await files.evaluate(() => window.antikythera.leave());
+  await host.locator("#offline .offline").waitFor();
   await host.getByText("Members (2)").waitFor();
   await assert.rejects(files.evaluate(() => window.antikythera.messages()),/not approved/);
   console.log("PASS: agent approval, denial, group chat, text-only exclusion, 21 MiB download SHA-256 and leave");

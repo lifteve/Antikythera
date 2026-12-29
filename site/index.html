@@ -50,6 +50,7 @@
         <button id="back">← Change role</button>
         <h2 id="title" tabindex="-1"></h2>
         <p id="status" role="status"></p>
+        <button id="resume" hidden class="primary">Return to chat</button>
         <h3 id="heading"></h3>
         <ul id="list" aria-live="polite"></ul>
         <p id="empty"></p>
@@ -106,22 +107,18 @@
     <div class="bar">
       <span id="avatar"></span>
       <div><b id="peer"></b><small id="self"></small></div>
+      <button id="minimize" hidden>Lobby</button>
       <button id="leave">Leave</button>
     </div>
     <details id="roster" open>
       <summary id="count">Members</summary>
       <div id="participants"></div>
+      <div id="requests"></div>
+      <div id="offline"></div>
       <small id="agentNotice" hidden>Agents receive new room text. Their providers may process it. “Agent with files” can download new attachments.</small>
-      <div id="admit">
-        <div id="requests"><strong>Join requests</strong></div>
-        <a id="inviteMore" href="#guest" target="_blank" rel="noopener">Open Guest ↗</a>
-        <button id="inviteAgent">Connect Agent</button>
-      </div>
     </details>
     <div id="log" role="log" aria-label="Messages" tabindex="0"></div>
-    <details id="inspect" hidden><summary>Last encrypted message</summary><pre id="payload"></pre></details>
     <div id="warning" role="alert"></div>
-    <button id="sample" type="button">Attach a sample file · 21 MiB / 3 chunks</button>
     <div id="selection" hidden><span id="filename"></span><button id="clear">Remove</button></div>
     <form id="compose">
       <input type="file" id="file" hidden>

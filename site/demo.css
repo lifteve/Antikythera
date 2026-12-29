@@ -11,7 +11,7 @@ dialog::backdrop { background: #11273d80 }
   display: grid; place-items: center; border-radius: 50%; width: 44px; height: 44px;
   background: #167aca; color: white; font-weight: bold; flex: none;
 }
-#leave { margin-left: auto }
+#minimize, #minimize[hidden] + #leave { margin-left: auto }
 #log {
   background: #dbe9ee; overflow: auto; flex: 1; padding: 16px;
   display: flex; flex-direction: column; gap: 6px;
@@ -23,8 +23,13 @@ dialog::backdrop { background: #11273d80 }
   box-shadow: 0 1px 2px #1232; border-radius: 16px 16px 16px 4px; overflow-wrap: anywhere; max-width: 85%;
 }
 #log .mine { background: #d9f8c7; align-self: end; border-radius: 16px 16px 4px 16px }
-time { float: right; font-size: .75rem; color: #4c645b; margin: 7px 0 0 12px }
-#inspect, #warning { padding: 0 16px; font-size: .875rem }
+.meta { display: flex; align-items: center; justify-content: end; gap: 2px; font-size: .75rem; color: #426053 }
+#log .lock { min-height: 28px; width: 30px; display: grid; place-items: center; padding: 0; color: inherit; border-radius: 8px }
+#log .lock:hover, #log pre:not([hidden]) + .meta .lock { background: #09659c20; color: var(--blue) }
+.lock svg { width: 16px; height: 16px }
+#log pre { font-size: .8rem; padding-block: 4px }
+#log .bubble { flex: none; padding-bottom: 4px }
+#warning { padding: 0 16px; font-size: .875rem }
 pre { max-height: 18dvh; overflow: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere }
 form { padding-top: 6px; padding-bottom: max(12px, env(safe-area-inset-bottom)) }
 input { min-width: 0; flex: 1; padding: 0 16px; background: #f0f3f6; border-radius: 24px }
@@ -66,7 +71,6 @@ form button:hover { background: var(--blue) }
 .secret { color: #8c2915 }
 #log .key-info button { font-size: .875rem }
 #log .file { flex-shrink: 0 }
-#log .file time { float: none; display: block; text-align: right; margin: 0 }
 @media (prefers-reduced-motion: no-preference) {
   .stages .current svg { animation: process .32s ease-out }
   .blocks .busy { animation: pulse .6s ease-in-out infinite alternate }
@@ -76,18 +80,27 @@ form button:hover { background: var(--blue) }
   @keyframes store { from { transform: translateY(-6px); opacity: .25 } }
 }
 
-#sample { font-size: .85rem; padding-inline: 8px }
 #log .file progress { width: 100%; max-width: none }
 #log .file { margin-block: 4px }
 
 #roster { max-height: 32dvh; flex: none; overflow: auto; padding: 0 16px 6px; border-top: 1px solid #d6dee4 }
 #count { font-weight: 600; position: sticky; top: 0; background: white; z-index: 1 }
-#participants { display: flex; flex-wrap: wrap; gap: 5px 14px; font-size: .85rem }
-#participants span { overflow-wrap: anywhere }
+.member, #requests li { font-size: .875rem; padding: 5px 0; overflow-wrap: anywhere }
+.member { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+.badge { display: inline-flex; align-items: center; gap: 5px; font-size: .75rem; font-weight: 600; flex: none }
+.badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor }
+.online { color: #147448 }
+.pending { color: #9a4600 }
+#offline { color: var(--muted) }
+#requests ul { border: 0; border-radius: 0 }
+#requests li { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; border-top: 1px solid var(--line) }
+#requests button { min-height: 36px; padding: 4px 12px; justify-self: end }
+#requests strong { font-weight: 500 }
+@media (max-width: 400px) {
+  .bar { gap: 6px; padding-inline: 10px; font-size: .875rem }
+  #avatar { width: 34px; height: 34px }
+}
 #participants .self { font-weight: bold }
-#inviteMore { display: inline-block; font-size: .9rem }
-#requests li { font-size: .88rem; gap: 8px; padding: 4px 8px }
-#requests li strong { width: auto }
 #log .author { display: block; font-size: .8rem; color: #075582; margin-bottom: 3px }
 #log { min-height: 75px }
 @media (max-height: 590px) {
@@ -95,18 +108,13 @@ form button:hover { background: var(--blue) }
   dialog[open] { overflow: auto }
 }
 
-#requests { margin-top: 8px; font-size: .85rem }
-#requests:not(:has(li)) { display: none }
-#requests ul { margin-top: 4px }
 #roster:has(li) #count { color: #9a4600 }
-#roster:has(li) #participants { max-height: 7vh; overflow: auto }
 
 #setup label { display: flex; align-items: center; gap: 8px }
 #agentFiles { flex: none; width: 18px; height: 18px }
 #openAgent { display: inline-block; margin: 8px }
 #command { display: block; overflow-wrap: anywhere; padding: 12px; background: #edf3f7 }
 #agentNotice { display: block; margin: 6px 0; color: #7b3700 }
-#inviteAgent { display: inline-block; margin-left: 12px; font-size: .9rem }
 #links { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; text-align: center }
 #links > * { padding-inline: 4px; font-size: .95rem }
 #setup { margin: 14px 0; user-select: text }
