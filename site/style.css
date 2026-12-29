@@ -67,3 +67,9 @@ li strong { margin-right: auto }
   li strong { width: 100% }
   #links { flex-direction: column; align-items: stretch; text-align: center }
 }
+
+.source { margin-top: 20px; font-size: .9rem }
+.source p { margin-bottom: 4px }
+.source nav { gap: 0 18px }
+.source a { padding-block: 8px }
+.source code { white-space: nowrap }

@@ -8,9 +8,11 @@ Use test data only. The demo uses the Rust message code from `src/protocol.rs` a
 
 ## Transfer a file
 
-After approval, use the paperclip, select a test file and press Send. In the other tab choose **Receive file**. For Echo, use **Receive as Echo** in the same tab. Keep both tabs open. Browsers with a save picker stream files over 64 MiB to the selected destination. Otherwise choose **Download** after verification. That fallback retains browser-managed blobs until you leave, so large transfers can consume considerable memory or disk space.
+After approval, attach the built-in 21 MiB sample or choose a test file with the paperclip. Press Send. The sender splits, encrypts and stages the chunks in temporary browser blobs before announcing the file. In the other tab choose **Receive file**. For Echo, use **Receive as Echo** in the same tab. Keep both tabs open. Browsers with a save picker stream files over 64 MiB to the selected destination. Otherwise choose **Download** after verification. That fallback retains browser-managed blobs until you leave, so large transfers can consume considerable memory or disk space.
 
 The demo compiles the product's Rust attachment plan and authenticated chunk code into WebAssembly. Each file uses a fresh key. The signed, encrypted message carries its name, key and plan. The receiver requests one 10 MiB chunk at a time, up to 100 chunks (1,048,576,000 bytes). A failed transfer requires a new offer. This local flow does not test object storage, relay permissions, CLI resume or Internet throughput.
+
+The progress diagram tracks real processing. To make small transfers legible, the first chunk (all chunks for files of up to three chunks) pauses briefly between stages in visible tabs unless reduced motion is enabled. Compare the SHA-256 fingerprints of the raw file key in both tabs. **Show demo key** reveals this file's decryption key locally for up to 15 seconds. The demo retains the file keys in the room instance until exit. Never use sensitive files or share the key. The demo checks each chunk's authentication tag. The CLI also checks the reconstructed file against its manifest.
 
 ## Build from the repository root
 
@@ -19,6 +21,9 @@ rustup target add wasm32-unknown-unknown --toolchain 1.91.1
 cargo +1.91.1 build --manifest-path demo/Cargo.toml --release --target wasm32-unknown-unknown --locked
 cp demo/target/wasm32-unknown-unknown/release/antikythera_demo.wasm site/room.wasm
 node demo/check.mjs
+node demo/build.mjs
 ```
 
-Use Node 22 or later for the checks. Serve only `site/` on localhost or HTTPS. Publish its contents including the generated WebAssembly module and `.nojekyll` at the root of the Pages branch. No backend or build workflow is required.
+Use Node 22 or later for the checks. Build from a clean checkout so the source links match the deployed commit. Serve only `demo/target/pages/` on localhost or HTTPS. Publish its index.html and .nojekyll at the root of the Pages branch. The files in `site/` are build inputs.
+
+The build embeds the WASM, CSS, JS and icon into one HTML document. CSP pins the inline script and styles by SHA-256 and blocks fetch, XHR, WebSocket and beacon requests, including same-origin connections. Open the Network panel and transfer the sample between two tabs to inspect the traffic. Opening a new tab loads the document, and following a GitHub link navigates to GitHub. CSP does not prevent navigation or protect against a compromised page publisher, extensions or other same-origin scripts.

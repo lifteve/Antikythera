@@ -65,6 +65,7 @@ function row(id, label, actions) {
 function stop() {
   const s = session;
   if (!s) return;
+  hideKeys();
   if (s.bus) {
     if (s.target) post(s.active ? "left" : "cancel", s.target);
     if (s.host) post("offline");
@@ -94,9 +95,11 @@ async function start(host, notice = "") {
   $("lobby").hidden = true;
   $("error").textContent = "";
   try {
-    compiled ??= await WebAssembly.compile(await (await fetch("./room.wasm?v=4")).arrayBuffer());
+    compiled ??= await WebAssembly.compile(
+      Uint8Array.from(atob($("wasm").textContent), c => c.charCodeAt(0))
+    );
     if (s !== session) return;
-    s.bus = new BroadcastChannel("antikythera-demo-v4");
+    s.bus = new BroadcastChannel("antikythera-demo-v5");
     s.id = crypto.randomUUID();
     if (host) {
       s.me = client(compiled);
@@ -234,8 +237,9 @@ function openChat(label) {
 }
 
 function record(text, envelope, mine) {
-  const bubble = document.createElement("p");
-  if (mine) bubble.className = "mine";
+  const bubble = document.createElement("div");
+  bubble.className = "bubble";
+  if (mine) bubble.classList.add("mine");
   bubble.setAttribute("aria-label", (mine ? "You, " : $("peer").textContent + ", ") + text);
   const time = document.createElement("time");
   const now = new Date();
@@ -253,7 +257,7 @@ $("compose").onsubmit = event => {
   event.preventDefault();
   const s = session;
   const text = $("text").value.trim();
-  const file = $("file").files[0];
+  const file = s?.sample || $("file").files[0];
   if (!s?.active || (!file && !text)) return;
   if (s.sent >= 256) {
     $("warning").textContent = "Message limit reached. Leave and start another room.";
@@ -304,7 +308,14 @@ const CHUNK = 10 * 1024 * 1024;
 const format = size => size < 1024 ? size + " B" : size < 1048576 ?
   Math.ceil(size / 1024) + " KiB" : (size / 1048576).toFixed(1) + " MiB";
 
+function hideKeys() {
+  for (const button of document.querySelectorAll('.key-info button[aria-expanded="true"]')) button.click();
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden) hideKeys(); });
+
 function clearFile() {
+  if (session) session.sample = null;
+  $("sample").hidden = false;
   $("file").value = "";
   $("selection").hidden = true;
   $("filename").textContent = "";
@@ -314,8 +325,18 @@ function clearFile() {
 
 $("attach").onclick = () => $("file").click();
 $("clear").onclick = clearFile;
+$("sample").onclick = () => {
+  clearFile();
+  const unit = new Blob([new Uint8Array(1024 * 1024)]);
+  session.sample = new File(Array(21).fill(unit), "demo-21MiB.bin");
+  selectFile(session.sample);
+};
 $("file").onchange = () => {
-  const file = $("file").files[0];
+  session.sample = null;
+  selectFile($("file").files[0]);
+};
+function selectFile(file) {
+  $("sample").hidden = true;
   $("warning").textContent = "";
   if (!file) return clearFile();
   if (file.size > 100 * CHUNK) {
@@ -327,19 +348,128 @@ $("file").onchange = () => {
   $("selection").hidden = false;
   $("text").hidden = true;
   $("text").required = false;
+}
+
+const icons = {
+  Split: "M3 4h7v16H3zM14 4h7v4h-7zM14 10h7v4h-7zM14 16h7v4h-7z",
+  Encrypt: "M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3",
+  Store: "M3 5h18v6H3zM3 14h18v6H3zM6 8h2M6 17h2",
+  Fetch: "M4 15v5h16v-5M12 3v12M7 10l5 5 5-5",
+  Decrypt: "M5 10h14v11H5zM8 10V7a4 4 0 0 1 8-1M12 14v3",
+  Assemble: "M5 3h9l5 5v13H5zM14 3v6h5M8 15l3 3 5-6"
 };
 
-function offerFile(s, file) {
-  const message = s.me("send_file", {name:file.name, size:file.size});
-  if (s.target === "echo") {
-    const info = s.echo("receive_file", {message});
-    fileRow(s, message, info, file, true);
-  } else {
-    post("file", s.target, message);
-    fileRow(s, message, file, file, false);
+function drawFlow(t, client, upload) {
+  const view = $("transfer-view").content.firstElementChild.cloneNode(true);
+  const stages = view.querySelector(".stages");
+  const blocks = view.querySelector(".blocks");
+  const counter = view.querySelector(".counter");
+  const labels = upload ? ["Split","Encrypt","Store"] : ["Fetch","Decrypt","Assemble"];
+  for (const label of labels) {
+    const node = document.createElement("span");
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    svg.setAttribute("viewBox","0 0 24 24");
+    svg.setAttribute("aria-hidden","true");
+    path.setAttribute("d", icons[label]);
+    svg.append(path);
+    node.append(svg, label);
+    stages.append(node);
   }
+  t.count = Math.max(1, Math.ceil(t.size / CHUNK));
+  for (let i = 0; i < t.count; i++) {
+    const block = document.createElement("i");
+    if (!upload) block.className = "sealed";
+    blocks.append(block);
+  }
+  const key = view.querySelector(".key-info");
+  key.setAttribute("aria-live", "off");
+  const digest = client("fingerprint", {id:t.id});
+  key.querySelector("summary code").textContent = digest.slice(0,12) + "…";
+  key.querySelector(".digest").textContent = digest;
+  const reveal = key.querySelector("button");
+  const secret = key.querySelector(".secret");
+  let timer;
+  function hide() {
+    clearTimeout(timer);
+    secret.textContent = "";
+    secret.hidden = true;
+    reveal.textContent = "Show demo key";
+    reveal.setAttribute("aria-expanded", "false");
+  }
+  key.ontoggle = () => { if (!key.open) hide(); };
+  reveal.onclick = () => {
+    if (!secret.hidden) return hide();
+    secret.textContent = client("demo_key", {id:t.id});
+    secret.hidden = false;
+    reveal.textContent = "Hide demo key";
+    reveal.setAttribute("aria-expanded", "true");
+    timer = setTimeout(hide, 15000);
+  };
+  t.row.insertBefore(view, t.row.querySelector("time"));
+  counter.textContent = t.count + (t.count === 1 ? " chunk" : " chunks") + " · Up to 10 MiB each";
+  return (index, phase) => {
+    const done = phase === 3;
+    for (const [i, node] of Array.from(stages.children).entries()) {
+      node.className = i < phase ? "complete" : i === phase ? "current" : "";
+    }
+    if (phase < 0) {
+      counter.textContent = "Stopped";
+      return;
+    }
+    blocks.children[index].className = done ? (upload ? "sealed" : "plain") : "busy";
+    const action = done ? (upload ? "encrypted in this tab" : "verified and joined") : labels[phase];
+    counter.textContent = "Chunk " + (index + 1) + " / " + t.count + " · " + action;
+  };
+}
+
+// Allow short transfers and the first chunk to paint between real operations, even for a tiny file.
+async function step(s, t, index, phase) {
+  t.paint(index, phase);
+  if ((!index || t.count <= 3) && !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    await new Promise(resolve => setTimeout(resolve, 320));
+  }
+  if (s !== session || !s.files.has(t.id)) throw Error("Stopped");
+}
+
+function offerFile(s, file) {
+  let pending = 0;
+  for (const item of s.files.values()) if (item.source || item.echo) pending += item.size;
+  if (pending + file.size > CHUNK * 100) {
+    $("warning").textContent = "Finish pending transfers first. This tab holds up to 1,000 MiB of outgoing files.";
+    return;
+  }
+  const message = s.me("send_file", {name:file.name, size:file.size});
+  const t = fileRow(s, message, file, true, s.target === "echo");
   s.sent++;
   clearFile();
+  prepare(s, t, file, message);
+}
+
+async function prepare(s, t, file, message) {
+  try {
+    for (let i = 0; i < t.count; i++) {
+      await step(s, t, i, 0);
+      const bytes = await file.slice(i * CHUNK, (i + 1) * CHUNK).arrayBuffer();
+      await step(s, t, i, 1);
+      const data = s.me.chunk(t.id, i, new Uint8Array(bytes));
+      await step(s, t, i, 2);
+      t.storage.push(new Blob([data]));
+      t.paint(i, 3);
+      updateProgress(t, i + 1);
+    }
+    t.ready = true;
+    t.progress.hidden = true;
+    t.status.textContent = format(t.size) + " · Stored in this tab";
+    if (t.echo) {
+      const info = s.echo("receive_file", {message});
+      const incoming = fileRow(s, message, info, false, true);
+      incoming.storage = t.storage;
+      incoming.sentRow = t.status;
+    } else {
+      post("file", s.target, message);
+    }
+  } catch { fail(s, t); }
 }
 
 function fileRow(s, message, info, source, echo) {
@@ -351,14 +481,15 @@ function fileRow(s, message, info, source, echo) {
   const label = document.createElement("b");
   label.textContent = name;
   const status = document.createElement("small");
-  status.textContent = format(info.size) + (source && !echo ? " · Waiting for acceptance" : "");
+  status.textContent = format(info.size) + (source && !echo ? " · Preparing" : "");
   const progress = document.createElement("progress");
   progress.setAttribute("aria-label", "Transfer progress");
   progress.hidden = true;
   row.prepend(label, status, progress);
-  const t = {id, name, size:info.size, source, echo, row, status, progress, index:0, parts:[]};
+  const t = {id, name, size:info.size, source, echo, row, status, progress, index:0, parts:[], storage:[]};
+  t.paint = drawFlow(t, echo && !source ? s.echo : s.me, source);
   s.files.set(id, t);
-  if (!source || echo) {
+  if (!source) {
     const accept = document.createElement("button");
     accept.textContent = echo ? "Receive as Echo" : "Receive file";
     row.append(accept);
@@ -388,9 +519,11 @@ function fileRow(s, message, info, source, echo) {
     };
   }
   $("log").scrollTop = $("log").scrollHeight;
+  return t;
 }
 
-function nextChunk(s, t) {
+async function nextChunk(s, t) {
+  try { await step(s, t, t.index, 0); } catch { return; }
   t.status.textContent = "Receiving · " + format(t.size);
   if (t.echo) sendChunk(s, t);
   else post("pull", s.target, {id:t.id, index:t.index});
@@ -400,6 +533,8 @@ function fail(s, t) {
   if (!t || s !== session) return;
   t.writer?.abort().catch(() => {});
   t.status.textContent = "Transfer failed. Send the file again.";
+  t.paint(t.index, -1);
+  t.storage = [];
   t.parts = [];
   t.progress.hidden = true;
   s.files.delete(t.id);
@@ -411,11 +546,11 @@ async function sendChunk(s, t) {
   if (t.reading) return;
   t.reading = true;
   try {
-    const offset = t.index * CHUNK;
-    const bytes = await t.source.slice(offset, offset + CHUNK).arrayBuffer();
+    const bytes = await t.storage[t.index].arrayBuffer();
     if (s !== session || !s.files.has(t.id)) return;
-    const data = s.me.chunk(t.id, t.index, new Uint8Array(bytes));
+    const data = new Uint8Array(bytes);
     t.reading = false;
+    t.storage[t.index] = null;
     if (t.echo) return receiveChunk(s, t, data);
     post("block", s.target, {id:t.id, index:t.index, data});
     t.index++;
@@ -423,9 +558,9 @@ async function sendChunk(s, t) {
   } catch { fail(s, t); }
 }
 
-function updateProgress(t) {
+function updateProgress(t, completed = t.index) {
   t.progress.hidden = false;
-  t.progress.value = Math.min(1, t.index * CHUNK / Math.max(1, t.size));
+  t.progress.value = Math.min(1, completed * CHUNK / Math.max(1, t.size));
   t.status.textContent = Math.round(100 * t.progress.value) + "% · " + format(t.size);
 }
 
@@ -433,10 +568,13 @@ async function receiveChunk(s, t, data) {
   if (t.writing) return;
   t.writing = true;
   try {
+    await step(s, t, t.index, 1);
     const bytes = (t.echo ? s.echo : s.me).chunk(t.id, t.index, data);
+    await step(s, t, t.index, 2);
     if (t.writer) await t.writer.write(bytes);
     else t.parts.push(new Blob([bytes]));
     if (s !== session || !s.files.has(t.id)) return;
+    t.paint(t.index, 3);
     t.index++;
     updateProgress(t);
     t.writing = false;
@@ -455,7 +593,8 @@ async function receiveChunk(s, t, data) {
     t.progress.hidden = true;
     s.receiving = null;
     s.files.delete(t.id);
-    if (!t.echo) post("done", s.target, {id:t.id});
+    if (t.echo) t.sentRow.textContent = format(t.size) + " · Received";
+    else post("done", s.target, {id:t.id});
     $("log").scrollTop = $("log").scrollHeight;
   } catch { fail(s, t); }
 }
@@ -466,7 +605,7 @@ function transfer(s, type, data) {
     return;
   }
   const t = s.files.get(data?.id);
-  if (!t || t.echo) return;
+  if (!t || t.echo || (t.source && !t.ready)) return;
   if (type === "failed") return fail(s, t);
   if (type === "done" && t.source && t.index && t.index * CHUNK >= t.size) {
     t.status.textContent = format(t.size) + " · Received";
@@ -474,7 +613,7 @@ function transfer(s, type, data) {
     s.files.delete(t.id);
   }
   if (data.index !== t.index) return;
-  if (type === "pull" && t.source) sendChunk(s, t);
+  if (type === "pull" && t.source && t.index < t.count) sendChunk(s, t);
   if (type === "block" && s.receiving === t && data.data instanceof Uint8Array) {
     receiveChunk(s, t, data.data);
   }

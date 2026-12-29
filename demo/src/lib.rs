@@ -124,15 +124,21 @@ impl Room {
                 });
                 Ok(serde_json::to_value(message)?)
             }
+            "fingerprint" | "demo_key" if self.active => {
+                let id = v["id"].as_str().context("id")?;
+                let transfer = self.transfers.get(id).context("unknown attachment")?;
+                if op == "demo_key" {
+                    return Ok(json!(hex::encode(transfer.key)));
+                }
+                Ok(json!(attachment::sha(&transfer.key)))
+            }
             "chunk" if self.active => {
                 let id = v["id"].as_str().context("id")?;
                 let transfer = self.transfers.get_mut(id).context("unknown attachment")?;
                 ensure!(v["index"].as_u64() == Some(transfer.index as u64));
-                let size = transfer.transform(&room)?;
-                if transfer.index == transfer.plan.count {
-                    self.transfers.remove(id);
-                }
-                Ok(json!(size))
+                // Keep the demo key inspectable until this room is discarded.
+                ensure!(transfer.index < transfer.plan.count);
+                Ok(json!(transfer.transform(&room)?))
             }
             "send" if self.active => {
                 let text = v["text"].as_str().context("text")?;
