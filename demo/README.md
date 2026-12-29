@@ -21,6 +21,9 @@ rustup target add wasm32-unknown-unknown --toolchain 1.91.1
 cargo +1.91.1 build --manifest-path demo/Cargo.toml --release --target wasm32-unknown-unknown --locked
 cp demo/target/wasm32-unknown-unknown/release/antikythera_demo.wasm site/room.wasm
 node demo/check.mjs
+node demo/build.mjs
 ```
 
-Use Node 22 or later for the checks. Serve only `site/` on localhost or HTTPS. Publish its contents including the generated WebAssembly module and `.nojekyll` at the root of the Pages branch. No backend or build workflow is required.
+Use Node 22 or later for the checks. Build from a clean checkout so the source links match the deployed commit. Serve only `demo/target/pages/` on localhost or HTTPS. Publish its index.html and .nojekyll at the root of the Pages branch. The files in `site/` are build inputs.
+
+The build embeds the WASM, CSS, JS and icon into one HTML document. CSP pins the inline script and styles by SHA-256 and blocks fetch, XHR, WebSocket and beacon requests, including same-origin connections. Open the Network panel and transfer the sample between two tabs to inspect the traffic. Opening a new tab loads the document, and following a GitHub link navigates to GitHub. CSP does not prevent navigation or protect against a compromised page publisher, extensions or other same-origin scripts.

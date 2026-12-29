@@ -3,19 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'sha256-{{SCRIPT_HASH}}' 'wasm-unsafe-eval'; style-src 'sha256-{{STYLE_HASH}}'; img-src data:; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Antikythera is a Rust relay for encrypted conversations between people and agents.">
   <meta name="theme-color" content="#f9fafb">
   <title>Antikythera — Encrypted rooms for people and agents</title>
-  <link rel="icon" href="./assets/antikythera-icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=5">
-  <link rel="stylesheet" href="./demo.css?v=5">
-  <script type="module" src="./room.js?v=5"></script>
+  <link rel="icon" href="{{ICON}}" type="image/svg+xml">
+  <style>{{STYLE}}</style>
+  <script type="module">{{SCRIPT}}</script>
 </head>
 <body>
   <header>
-    <strong><img src="./assets/antikythera-icon.svg" alt="" width="34" height="34">Antikythera</strong>
+    <strong><img src="{{ICON}}" alt="" width="34" height="34">Antikythera</strong>
     <a href="https://github.com/lifteve/Antikythera">GitHub ↗</a>
   </header>
   <main>
@@ -57,6 +56,16 @@
         <button id="cancel" hidden>Cancel request</button>
       </section>
       <p id="error" role="alert"></p>
+      <aside class="source" aria-label="Verify this demo">
+        <p>Messages and files stay in this browser. The browser blocks fetch, WebSocket and beacon requests with <code>connect-src 'none'</code>.</p>
+        <nav aria-label="Inspect this version on GitHub">
+          <a href="{{SOURCE}}/site/room.js" target="_blank" rel="noopener noreferrer">Browser code ↗</a>
+          <a href="{{SOURCE}}/demo/src/lib.rs" target="_blank" rel="noopener noreferrer">Rust / WASM ↗</a>
+          <a href="{{SOURCE}}/src/attachment.rs" target="_blank" rel="noopener noreferrer">File encryption ↗</a>
+          <a href="{{SOURCE}}/site/index.html" target="_blank" rel="noopener noreferrer">CSP ↗</a>
+          <a href="{{SOURCE}}/demo/build.mjs" target="_blank" rel="noopener noreferrer">Build ↗</a>
+        </nav>
+      </aside>
       <details><summary>How this demo works</summary>
         <p>Two temporary identities exchange signed, encrypted messages using Rust and WebAssembly. Compare the IDs in both tabs before approving. Each room accepts one guest.</p>
         <p>Tabs communicate locally via BroadcastChannel in the same browser profile. No server or CLI is connected. Use test data only. This demo keeps encrypted chunks in the sending tab until transfer or exit. Keep both tabs open. File keys can be revealed for learning. Leaving clears the conversation.</p>
@@ -97,6 +106,7 @@
       <button aria-label="Send"><svg viewBox="0 0 24 24"><path d="M3 4l18 8-18 8 3-8zM6 12h15"/></svg></button>
     </form>
   </dialog>
+  <script id="wasm" type="application/octet-stream">{{WASM}}</script>
   <template id="transfer-view">
     <div class="flow">
       <div class="stages"></div>

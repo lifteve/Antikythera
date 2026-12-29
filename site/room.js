@@ -95,7 +95,9 @@ async function start(host, notice = "") {
   $("lobby").hidden = true;
   $("error").textContent = "";
   try {
-    compiled ??= await WebAssembly.compile(await (await fetch("./room.wasm?v=5")).arrayBuffer());
+    compiled ??= await WebAssembly.compile(
+      Uint8Array.from(atob($("wasm").textContent), c => c.charCodeAt(0))
+    );
     if (s !== session) return;
     s.bus = new BroadcastChannel("antikythera-demo-v5");
     s.id = crypto.randomUUID();
