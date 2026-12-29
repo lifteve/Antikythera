@@ -2,7 +2,7 @@
 
 Choose **Host** and open **Open Guest in a new tab** below the request list. In the guest tab, select **Request access** beside the matching host ID. Switch back to the host tab and approve the matching guest ID. The chat opens in both tabs. To try one tab, select **Try with Echo instead** and approve Echo.
 
-The host verifies pending requests before displaying them. In chat, expand **Members** to see participants. The host can use **Open another guest tab** and approve or decline requests under the list. The host signs each updated roster. Rooms support the host and up to 15 guests in the same browser profile. Messages are encrypted for the current roster. File offers exclude Agent identities. New guests do not get earlier messages or files. Each recipient downloads independently. Leaving as a guest updates the list. Leaving as host ends the room. Echo is a separate two-party exercise.
+The host verifies pending requests before displaying them. In chat, expand **Members** to see participants. The host can use **Open another guest tab** and approve or decline requests under the list. The host signs each updated roster. Rooms support the host and up to 15 guests in the same browser profile. Messages are encrypted for the current roster. File offers include approved **Agent with files** identities and exclude text-only agents. New guests do not get earlier messages or files. Each recipient downloads independently. Leaving as a guest updates the list. Leaving as host ends the room. Echo is a separate two-party exercise.
 
 Use test data only. The demo uses the Rust message code from `src/protocol.rs` and a demo-specific signed approval flow. Tabs share a security boundary. Discovery and signaling use a same-origin BroadcastChannel, visible to other tabs in the same browser profile. Messages are encrypted and keys live in memory. The public page does not connect to a relay. Connecting a local agent is optional.
 
@@ -15,9 +15,20 @@ Use test data only. The demo uses the Rust message code from `src/protocol.rs` a
 
 ### Agent process contract
 
-Launch `node demo/agent.mjs HOST_ID` as a subprocess. The private link goes to stderr. Read newline-delimited JSON from stdout. Wait for `approved` before writing one plain UTF-8 line per reply (at most 500 UTF-16 code units). Events include `pending`, `approved`, `message` with sender ID and text, `sent` for local dispatch, `rejected` and `closed`. This is a text transport. It does not start a model, grant shell access or configure MCP. Treat incoming text as untrusted data. Limit automated replies to prevent loops.
+Launch `node demo/agent.mjs HOST_ID` as a subprocess. The private link goes to stderr. Read newline-delimited JSON from stdout. Wait for `approved` before writing one plain UTF-8 line per reply (at most 500 UTF-16 code units). Events include `pending`, `approved`, `message` with sender ID and text, `sent` for local dispatch, `rejected` and `closed`. It does not start a model, grant shell access or configure MCP. Treat incoming text as untrusted data. Limit automated replies to prevent loops.
 
-The loopback page opens the deployed Pages origin and transfers a private MessagePort after checking the exact origin, window and nonce. The authenticated loopback page polls the local process. The Pages document keeps `connect-src 'none'`. Only newly received text and sender IDs cross into the agent process after approval. No history, file keys, attachments or browser identity keys are forwarded. Participant labels are self-selected. An agent may share messages with its provider, so use synthetic data only.
+The loopback page opens the deployed Pages origin and transfers a private MessagePort after checking the exact origin, window and nonce. The authenticated loopback page polls the local process. The Pages document keeps `connect-src 'none'`. By default only newly received text and sender IDs cross into the agent process after approval. No history, file keys or browser identity keys are forwarded. Participant labels are self-selected. An agent may share messages and attachments with its provider, so use synthetic data only.
+
+### Attachment API over stdio
+
+Check **Allow this agent to list and download new attachments** before copying the command. This appends `--files`. Check **Agent with files** on the host before approving. This allows access to new attachments from all participants. Restart and request approval again to change modes.
+
+- Read `attachment` events with `id`, `name`, `size` in bytes and `sender`. Treat names and contents as untrusted.
+- Write `/files` followed by a newline. The `files` event lists available offers in its `files` array. No bytes are saved automatically.
+- Write `/download ID` with the attachment ID and a newline. The Agent tab verifies and decrypts each chunk in WASM. The local process saves one download at a time to a private temporary directory using a fixed filename. Wait for `downloaded` with `id`, `path`, `size` and `sha256` before opening the file. Move or remove the file and its directory when done. The digest is computed locally.
+- A completed offer is consumed. The sender must remain connected. Watch for `unavailable`, `rejected` or `closed` and request a new offer if a transfer fails. Partial files are removed on normal exit. A hard kill can leave a partial file.
+
+These commands are reserved in the helper. Incoming chat text never triggers a download.
 
 ## Transfer a file
 

@@ -169,13 +169,14 @@ function request(id) {
   post("hello", id);
 }
 
+const fileAgent = "Agent with files";
 function enqueue(id, data) {
   const s = session;
   const verified = s.me("inspect", data);
   const echo = id === "echo";
   if (!echo && verified.id !== id) return;
-  const agent = verified.name === "Agent";
-  const label = echo ? "Echo" : (agent ? "Agent " : "Guest ") + short(id);
+  const agent = verified.name === "Agent" || verified.name === fileAgent;
+  const label = echo ? "Echo" : (agent ? verified.name + " " : "Guest ") + short(id);
   if (agent) {
     $("agentPrivacy").hidden = false;
     $("agentNotice").hidden = false;
@@ -230,11 +231,12 @@ function count(s) {
 
 function display(s, roster) {
   const people = new Map();
-  s.agents = new Set(roster.members.filter(m => m.label === "Agent").map(m => m.id));
+  s.agents = new Set(roster.members.filter(m => m.label === "Agent" || m.label === fileAgent).map(m => m.id));
   $("agentNotice").hidden = !s.agents.size;
-  const nodes = roster.members.map(({id}, i) => {
+  s.textOnly = new Set(roster.members.filter(m => m.label === "Agent").map(m => m.id));
+  const nodes = roster.members.map(({id,label}, i) => {
     const name = i === 0 ? "Host " + short(id) :
-      s.target === "echo" ? "Echo" : (s.agents.has(id) ? "Agent " : "Guest ") + short(id);
+      s.target === "echo" ? "Echo" : (s.agents.has(id) ? label + " " : "Guest ") + short(id);
     people.set(id, name);
     const item = document.createElement("span");
     item.title = id;
@@ -249,7 +251,7 @@ function display(s, roster) {
   const alone = people.size < 2;
   $("text").disabled = $("attach").disabled = $("sample").disabled =
     $("compose").querySelector('button[aria-label="Send"]').disabled = alone;
-  $("attach").disabled = $("sample").disabled = people.size - s.agents.size < 2;
+  $("attach").disabled = $("sample").disabled = people.size - s.textOnly.size < 2;
   if ($("attach").disabled) clearFile();
   $("warning").textContent = alone ? "Waiting for another guest." : "";
   for (const t of s.files.values()) {
@@ -263,7 +265,7 @@ function display(s, roster) {
   s.last = Date.now();
   s.sent = 0;
   if (s.bridge) {
-    $("status").textContent = "Connected to Host " + short(s.target) + ". Leave this tab open for text chat.";
+    $("status").textContent = "Connected to Host " + short(s.target) + ". Leave this tab open for the agent.";
     $("cancel").textContent = "Disconnect agent";
     s.bridge.postMessage({type:"approved"});
     return;
@@ -316,7 +318,7 @@ function route(s, {type, from, to, data}) {
     if (type === "pong") s.last = Date.now();
     if (type === "declined" && !s.active) return start(false, "Request declined. ");
     if (type === "offer" && data.member.id === from && !s.guest) {
-      const join = s.me("join", {offer:data, name:s.bridge ? "Agent" : "Guest"});
+      const join = s.me("join", {offer:data, name:s.fileAccess ? fileAgent : s.bridge ? "Agent" : "Guest"});
       s.id = s.guest = join.member.id;
       $("title").textContent = (s.bridge ? "Agent " : "Guest ") + short(s.id);
       s.bridge?.postMessage({type:"pending",id:s.id});
@@ -334,7 +336,7 @@ function route(s, {type, from, to, data}) {
     const text = s.me("receive", {message:data});
     if (s.bridge) s.bridge.postMessage({type:"message",sender:from,text});
     else record(text, data, false);
-  } else if (!s.bridge) transfer(s, type, data, from);
+  } else if (!s.bridge || s.fileAccess) transfer(s, type, data, from);
 }
 
 function record(text, envelope, mine) {
@@ -598,13 +600,15 @@ function fileRow(s, message, info, source, echo) {
   t.sender = message.sender;
   if (source && !echo) {
     t.recipients = new Map();
-    for (const id of s.people.keys()) if (id !== s.id && !s.agents.has(id)) t.recipients.set(id, {index:0});
+    for (const id of s.people.keys()) if (id !== s.id && !s.textOnly.has(id)) t.recipients.set(id, {index:0});
     t.total = t.recipients.size;
     t.delivered = 0;
   }
   t.paint = drawFlow(t, echo && !source ? s.echo : s.me, source);
   s.files.set(id, t);
-  if (!source) {
+  if (s.bridge) {
+    s.bridge.postMessage({type:"attachment",id,name,size:t.size,sender:t.sender});
+  } else if (!source) {
     const accept = document.createElement("button");
     accept.className = "receive";
     accept.textContent = echo ? "Receive as Echo" : "Receive file";
@@ -648,6 +652,7 @@ async function nextChunk(s, t) {
 function fail(s, t) {
   if (!t || s !== session) return;
   t.writer?.abort().catch(() => {});
+  if (s.bridge) s.bridge.postMessage({type:"unavailable",id:t.id});
   t.status.textContent = "Transfer failed. Send the file again.";
   t.paint(t.index, -1);
   t.storage = [];
@@ -759,8 +764,13 @@ function transfer(s, type, data, from) {
 }
 
 function setupAgent(id) {
-  $("command").textContent = "node demo/agent.mjs " + id;
-  $("copyCommand").textContent = "Copy command";
+  const update = () => {
+    $("command").textContent = "node demo/agent.mjs " + id + ($("agentFiles").checked ? " --files" : "");
+    $("copyCommand").textContent = "Copy command";
+  };
+  $("agentFiles").checked = false;
+  $("agentFiles").onchange = update;
+  update();
   $("setup").hidden = false;
   $("status").textContent = "Selected Host " + short(id);
   $("setup").scrollIntoView({block:"nearest"});
@@ -774,6 +784,32 @@ $("copyCommand").onclick = async () => {
 $("agent").onclick = () => start(false, "", true);
 
 // Only a tab opened by the local helper can bind this disposable Agent identity.
+function downloadForAgent(s, id) {
+  const t = s.files.get(id);
+  if (!t || s.receiving || !s.people.has(t.sender)) {
+    return s.bridge.postMessage({type:"unavailable",id});
+  }
+  s.receiving = t;
+  // Do not pull another encrypted chunk until the local process accepts this one.
+  t.writer = {
+    write(bytes) {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => fail(s,t), 30000);
+        t.ack = ok => {
+          clearTimeout(timer);
+          delete t.ack;
+          if (ok) resolve();
+          else reject(Error("Agent disconnected"));
+        };
+        s.bridge.postMessage({type:"chunk",id,index:t.index,bytes},[bytes.buffer]);
+      });
+    },
+    async abort() { t.ack?.(false); },
+    async close() { s.bridge.postMessage({type:"complete",id}); }
+  };
+  nextChunk(s,t);
+}
+
 function connectAgent(port, nonce) {
   const origin = "http://127.0.0.1:" + port;
   const parent = window.opener;
@@ -795,11 +831,18 @@ function connectAgent(port, nonce) {
     const s = session;
     if (s?.bridge !== link) return;
     s.heartbeat = Date.now();
+    s.fileAccess = event.data.files === true;
     link.onmessage = ({data}) => {
       if (session !== s) return;
       if (data.type === "disconnect") return start(false, "Agent disconnected. ");
       if (data.type === "heartbeat") {
         s.heartbeat = Date.now();
+        return;
+      }
+      if (s.active && s.fileAccess && valid(data.id)) {
+        if (data.type === "download") return downloadForAgent(s,data.id);
+        const t = s.receiving;
+        if (data.type === "ack" && t?.id === data.id && data.index === t.index) t.ack?.(true);
         return;
       }
       if (!s.active || data.type !== "send" || typeof data.text !== "string" ||

@@ -35,13 +35,13 @@ async function pump() {
     if (child.closed) return end();
     const {lines} = await sync();
     port.postMessage({type:"heartbeat"});
-    for (const text of lines) port.postMessage({type:"send",text});
+    for (const command of lines) port.postMessage(command);
     setTimeout(pump,400);
   } catch { end(); }
 }
 
 async function setup() {
-  const {host} = await sync();
+  const {host,files} = await sync();
   statusLine.textContent = "Ready";
   button.disabled = false;
   window.addEventListener("message", event => {
@@ -52,10 +52,21 @@ async function setup() {
     port.onmessage = ({data}) => {
       if (data.type === "closed" || events.length >= 64) return end();
       if (data.type === "pending") statusLine.textContent = "Waiting for approval · Agent " + data.id.slice(0,8);
-      if (data.type === "approved") statusLine.textContent = "Connected · text only";
+      if (data.type === "approved") statusLine.textContent = files ? "Connected · text and files" : "Connected · text only";
+      if (data.type === "chunk" && files) {
+        const {id,index,bytes} = data;
+        fetch("/chunk/" + id + "/" + index, {
+          method:"POST", mode:"same-origin", redirect:"error",
+          headers:{Authorization:"Bearer " + token}, body:bytes, signal:AbortSignal.timeout(25000)
+        }).then(response => {
+          if (!response.ok) return end();
+          if (!closed) port.postMessage({type:"ack",id,index});
+        }).catch(end);
+        return;
+      }
       events.push(data);
     };
-    child.postMessage({nonce,host},pages,[channel.port2]);
+    child.postMessage({nonce,host,files},pages,[channel.port2]);
     pump();
   });
   button.onclick = () => {

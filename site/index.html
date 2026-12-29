@@ -42,7 +42,7 @@
           </button>
           <button id="agent">
             <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>
-            <span><b>Agent</b>Connect a local process for text chat.</span>
+            <span><b>Agent</b>Chat locally with optional file access.</span>
           </button>
         </div>
       </section>
@@ -60,6 +60,7 @@
         </div>
         <div id="setup" hidden>
           <h3>Start the local agent</h3>
+          <label><input id="agentFiles" type="checkbox"> Allow this agent to list and download new attachments</label>
           <ol>
             <li>In the <a href="{{SOURCE}}/demo/README.md" target="_blank" rel="noopener noreferrer">matching checkout</a>, run this command with Node.js 22 or later. Keep stdin open.</li>
             <li><code id="command"></code><button id="copyCommand">Copy command</button></li>
@@ -69,10 +70,10 @@
         </div>
         <button id="cancel" hidden>Cancel request</button>
       </section>
-      <p id="agentPrivacy" hidden>Approved agents receive new room text in a local process. Their provider may process it. Files and keys are excluded. Use test messages only.</p>
+      <p id="agentPrivacy" hidden>Approved agents receive new room text in a local process. Their provider may process it. “Agent with files” can also list and download new attachments. Use test data only.</p>
       <p id="error" role="alert"></p>
       <aside class="source" aria-label="Verify this demo">
-        <p>Host and Guest chat stays in this browser. An approved Agent receives room text through a local bridge. The browser blocks fetch, WebSocket and beacon requests with <code>connect-src 'none'</code>.</p>
+        <p>Host and Guest chat stays in this browser. An approved Agent receives text and optionally files through a local bridge. The browser blocks fetch, WebSocket and beacon requests with <code>connect-src 'none'</code>.</p>
         <nav aria-label="Inspect this version on GitHub">
           <a href="{{SOURCE}}/site/room.js" target="_blank" rel="noopener noreferrer">Browser code ↗</a>
           <a href="{{SOURCE}}/demo/src/lib.rs" target="_blank" rel="noopener noreferrer">Rust / WASM ↗</a>
@@ -111,7 +112,7 @@
     <details id="roster" open>
       <summary id="count">Members</summary>
       <div id="participants"></div>
-      <small id="agentNotice" hidden>Agents receive new room text. Their providers may process it. Attachments stay with browser participants.</small>
+      <small id="agentNotice" hidden>Agents receive new room text. Their providers may process it. “Agent with files” can download new attachments.</small>
       <div id="admit">
         <div id="requests"><strong>Join requests</strong></div>
         <a id="inviteAgent" href="#agent" target="_blank" rel="noopener">Connect Agent ↗</a>
