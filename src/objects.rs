@@ -44,10 +44,13 @@ pub fn checked_url(s: &str) -> Result<Url> {
     );
     Ok(url)
 }
-pub fn client() -> Result<Client> {
-    Ok(Client::builder()
+fn object_client() -> reqwest::ClientBuilder {
+    Client::builder()
         .redirect(Policy::none())
         .connect_timeout(Duration::from_secs(5))
+}
+pub fn client() -> Result<Client> {
+    Ok(object_client()
         .read_timeout(Duration::from_secs(30))
         .build()?)
 }
@@ -201,6 +204,7 @@ fn encoded(s: &str) -> String {
 
 pub struct Transfer {
     standard: Client,
+    upload: Client,
     #[cfg(feature = "object-http3")]
     h3: Option<Client>,
 }
@@ -208,6 +212,10 @@ impl Transfer {
     pub fn new() -> Result<Self> {
         Ok(Self {
             standard: client()?,
+            // reqwest starts the response read timer while the body is still
+            // being sent. A 10 MiB PUT at 2 Mbps takes about 42 seconds.
+            // Keep the 90-second request deadline and the connect timeout.
+            upload: object_client().build()?,
             #[cfg(feature = "object-http3")]
             h3: Client::builder()
                 .redirect(Policy::none())
@@ -257,9 +265,11 @@ impl Transfer {
         {
             return Ok(res);
         }
-        Ok(build(&self.standard)
-            .send()
-            .await
-            .map_err(|e| e.without_url())?)
+        let client = if method == reqwest::Method::PUT {
+            &self.upload
+        } else {
+            &self.standard
+        };
+        Ok(build(client).send().await.map_err(|e| e.without_url())?)
     }
 }

@@ -82,7 +82,7 @@ ael.Requirement("room_scoped_replay") {
 ael.Requirement("direct_attachment_objects") {
     title = "Direct encrypted attachment transfer"
     statement = "Clients encrypt attachments before uploading S3 chunks and the relay publishes only after storage completeness and current epoch checks."
-    description = "Only control metadata crosses the relay. A conditional PUT is scoped to a 10 MiB chunk index and expected ciphertext size and checksum; the final chunk may be smaller. File names and full-file hashes are encrypted in the manifest. The sender checks the source before resuming and at each index; a receiver validates each chunk and the entire file before installing the output. The relay checks object HEADs, then rechecks the current epoch and commits one metadata record and one SSE notice together."
+    description = "Only control metadata crosses the relay. A conditional PUT is scoped to a 10 MiB chunk index and expected ciphertext size and checksum; the final chunk may be smaller. File names and full-file hashes are encrypted in the manifest. The sender checks the source before resuming and at each index; a receiver atomically caches authenticated ciphertext, rechecks access and chunk integrity on resume, and verifies the entire file before installing the output. The relay checks object HEADs, then rechecks the current epoch and commits one metadata record and one SSE notice together."
 }
 
 ael.Invariant("session_room_binding") {
@@ -302,7 +302,7 @@ ael.Interface("managed_group_access") {
     mechanism = "api"
     compatibility = "Explicit loopback serve-account-rooms mode: v2 account API plus v1 group routes with signed account-bound room-session exchange. It does not serve v1 contact/DM routes."
     statement = "A signed connection proves the room profile and exchanges an account bearer once for a separately scoped room grant. The owner admits candidates with a group epoch rotation."
-    description = "Managed grants last at most 120 seconds and reuse does not extend expiry. Each room request and replay batch rechecks the active account signing key. Listener modes use separate SQLite databases. No automatic import from a legacy room or separately enrolled account-only database."
+    description = "Managed grants last at most 120 seconds and reuse does not extend expiry. Managed session responses report remaining_ms. On a confirmed expired grant the attachment client can exchange fresh proofs and repeat only the rejected control request once. Membership denial, object errors and uncertain commits do not trigger renewal. Each room request and replay batch rechecks the active account signing key. Listener modes use separate SQLite databases. No automatic import from a legacy room or separately enrolled account-only database."
     preserves = [ref.invariant("managed_group_two_gates"), ref.invariant("epoch_membership")]
 }
 
