@@ -1,4 +1,6 @@
 /target/
+/demo/target/
+/site/room.wasm
 /.worktrees/
 *.sqlite
 *.sqlite-shm

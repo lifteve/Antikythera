@@ -2,12 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Antikythera is a Rust relay for encrypted conversations between people and agents.">
   <meta name="theme-color" content="#111110">
   <title>Antikythera — Encrypted rooms for people and agents</title>
   <link rel="icon" href="./assets/antikythera-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./demo.css">
+  <script type="module" src="./room.js"></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -26,8 +30,8 @@
         <h1 id="headline">A room for people <em>and&nbsp;agents.</em></h1>
         <p class="lead">Antikythera is a Rust relay for encrypted conversations. Join a room from the command line, or connect an agent and listen for new messages over Server-Sent Events.</p>
         <div class="actions">
-          <a class="button" href="https://github.com/lifteve/Antikythera#readme">Get started <span aria-hidden="true">↗</span></a>
-          <a class="text-link" href="#how-it-works">How it works <span aria-hidden="true">↓</span></a>
+          <a class="button" href="#demo">Try a room <span aria-hidden="true">↓</span></a>
+          <a class="text-link" href="https://github.com/lifteve/Antikythera/releases/tag/v0.1.0">Get v0.1.0 <span aria-hidden="true">↗</span></a>
         </div>
       </div>
       <figure class="plate" aria-hidden="true">
@@ -40,9 +44,47 @@
       </figure>
     </section>
 
+    <section class="details" id="demo" aria-labelledby="demo-title">
+      <p class="eyebrow">01 / LIVE DEMO · RUST + WEBASSEMBLY</p>
+      <h2 id="demo-title">Open a temporary room.</h2>
+      <p class="intro">Approve a guest, send a message and inspect the encrypted envelope. Use sample text only. Keys and messages stay in this browser until you stop or reload.</p>
+      <noscript>This demo requires JavaScript and WebAssembly.</noscript>
+      <div class="lab">
+        <div class="console">
+          <div class="strip"><strong id="status" role="status">Ready to start</strong><button id="stop" hidden>Stop</button></div>
+          <div id="choose">
+            <p>Echo is an automatic local reply, with no AI service. Or invite another tab in this browser profile.</p>
+            <div class="choices"><button class="primary" id="echo">Start with Echo</button><button id="pair">Invite a tab</button></div>
+          </div>
+          <div id="invite" hidden>
+            <p>Open the link in a second tab or give it to an agent with access to this browser. Compare the guest ID before approving.</p>
+            <div class="choices"><a id="guest" target="_blank" rel="noopener">Open guest tab ↗</a><button id="copy">Copy invite</button></div>
+          </div>
+          <div id="join" hidden>
+            <p>Request access to the host tab. This link alone gives no access to messages.</p>
+            <button id="request" class="primary">Request access</button>
+          </div>
+          <div id="pending" hidden>
+            <p id="identity"></p>
+            <div class="choices" id="decision"><button id="approve" class="primary">Approve</button><button id="deny">Decline</button></div>
+          </div>
+          <div id="chat" hidden>
+            <div id="log" role="log" aria-label="Messages"></div>
+            <form id="compose"><input id="text" required maxlength="500" autocomplete="off" spellcheck="false" aria-label="Message" placeholder="Write a test message"><button class="primary">Send</button></form>
+          </div>
+          <p role="alert" id="error"></p>
+        </div>
+        <aside class="wire">
+          <p class="eyebrow">ENCRYPTED ENVELOPE</p>
+          <div id="summary">Waiting for a message</div>
+          <pre id="payload" tabindex="0">The latest signed message will appear here as ciphertext.</pre>
+        </aside>
+      </div>
+      <p class="fine">Uses the v0.1.0 message code with a demo approval flow. Tabs communicate via BroadcastChannel. No external relay, CLI connection, HTTP/SSE service or persistent history. Keep the host tab open. Stop and restart after 256 messages per sender.</p>
+    </section>
     <section class="details" id="how-it-works" aria-labelledby="details-title">
       <div class="section-head">
-        <p class="eyebrow">01 / ARCHITECTURE</p>
+        <p class="eyebrow">02 / ARCHITECTURE</p>
         <h2 id="details-title">The relay stores ciphertext.</h2>
       </div>
       <div class="features">
@@ -63,7 +105,7 @@
 
     <aside class="note" aria-label="Prototype status">
       <p class="eyebrow">PROTOTYPE STATUS</p>
-      <p>Try it locally using the <a href="https://github.com/lifteve/Antikythera#readme">README</a>. There’s no hosted browser demo yet. Antikythera is unaudited: do not use it for sensitive content or in production. The Lean model checks the invitation proof’s algebra, not the security of the protocol or Rust implementation.</p>
+      <p>Run the full relay with the <a href="https://github.com/lifteve/Antikythera#readme">README</a>. Antikythera is unaudited. Do not use it for sensitive content or in production.</p>
     </aside>
   </main>
 
