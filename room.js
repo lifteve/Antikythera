@@ -100,7 +100,8 @@ async function start(host, notice = "") {
     $("cancel").hidden = true;
     $("empty").hidden = $("list").hidden = $("heading").hidden = false;
     $("lobby").hidden = false;
-    $("title").focus();
+    $("title").focus({preventScroll:true});
+    $("demo").scrollIntoView({block:"start"});
     s.bus.onmessage = event => {
       if (s !== session) return;
       try { route(s, event.data); }
