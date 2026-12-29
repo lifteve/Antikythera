@@ -1,8 +1,10 @@
 # Browser rooms
 
-On the project site, choose **Start with Echo**, approve the signed request and send a sample message. Inspect the encrypted envelope below the conversation. To try two independent identities, choose **Invite a tab**, open the guest link in the same browser profile, request access and compare the guest ID before approving. Stop either side to end the room.
+Choose **Host** and open **Open Guest in a new tab** below the request list. In the guest tab, select **Request access** beside the matching host ID. Switch back to the host tab and approve the matching guest ID. The chat opens in both tabs. To try one tab, select **Try with Echo instead** and approve Echo.
 
-Use test data only. The demo shares the Rust message implementation in `src/protocol.rs` and uses a demo-specific approval exchange. Keys live in memory. The invite fragment contains a channel identifier and the host fingerprint. Tabs share a browser security boundary and communicate over BroadcastChannel. This does not exercise the production relay, account grants or CLI over HTTP/SSE.
+The host verifies pending requests before displaying them. Approving one guest closes admission to everyone else. Leave or press Escape to discard the conversation and return to the lobby.
+
+Use test data only. The demo uses the Rust message code from `src/protocol.rs` and a demo-specific signed approval flow. Tabs share a security boundary. Discovery and signaling use a same-origin BroadcastChannel, visible to other tabs in the same browser profile. Messages are encrypted and keys live in memory. This demo does not connect to a relay or CLI.
 
 ## Build from the repository root
 

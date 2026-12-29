@@ -22,6 +22,9 @@ const offer = host("create");
 const request = guest("join", {offer, name:"Guest"});
 const other = stranger("join", {offer, name:"Other"});
 assert.throws(() => host("request", {...request, sig:"00".repeat(64)}), /rejected/);
+assert.equal(host("inspect", request).id, request.member.id);
+assert.equal(host("inspect", other).id, other.member.id);
+assert.throws(() => host("approve"), /rejected/);
 host("request", request);
 const text = "Test · 一時ルーム";
 for (const peer of [host, guest]) {

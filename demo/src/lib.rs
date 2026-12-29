@@ -65,7 +65,7 @@ impl Room {
         }
         let me = self.me.as_ref().context("closed")?;
         let room = me.room()?;
-        if op == "request" {
+        if matches!(op, "inspect" | "request") {
             ensure!(self.owner && self.peer.is_none());
             let peer: Member = serde_json::from_value(v["member"].clone())?;
             peer.verify(&room)?;
@@ -75,7 +75,9 @@ impl Room {
                 v["sig"].as_str().context("signature")?,
             )?;
             let identity = json!({"name": peer.label, "id": peer.id});
-            self.peer = Some(peer);
+            if op == "request" {
+                self.peer = Some(peer);
+            }
             return Ok(identity);
         }
         let peer = self.peer.as_ref().context("no peer")?;
