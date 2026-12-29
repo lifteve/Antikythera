@@ -64,11 +64,11 @@ The separate `serve-account` mode previews the account API only. Authentication 
 - **Attachments:** Clients encrypt 10 MiB chunks, upload directly to a private S3-compatible bucket, and resume interrupted uploads and downloads. Repeat the same `download` command to reuse verified ciphertext in the output directory. SSE publishes an encrypted attachment notice, not the file bytes. The owner manages room key epochs; newcomers do not get prior epoch keys. Access checks cannot recall already downloaded bytes, issued keys, or unexpired presigned URLs. See [local storage setup](docs/local-development.md) and the [attachment protocol](docs/attachments.md).
 - **Compatibility:** Local RustFS and an S3 fixture have been tested. Live R2 and HTTP/3 performance have not. Orphan cleanup and retention policies are not implemented.
 
-## Security boundaries and specifications
+## Security and verification
 
 A Schnorr proof demonstrates knowledge of a room invite, not someone’s real identity, uniqueness, or anonymity. Keep the invite away from the relay and verify fingerprints through a trusted channel. The relay can see metadata such as room identifiers, membership, sizes, and connection times, and it can withhold or selectively deliver events. This prototype is not compatible with Signal or MLS and does not provide forward secrecy or a guarantee that every client sees the same roster.
 
-[AEL](.ael/system.k) is the protocol source of truth; [bindings](.ael/bindings.k) connect it to implementation and tests. The [Lean model](formal/Antikythera.lean) checks the algebra of the invitation proof, not the security of Fiat–Shamir, Ristretto, the implemented protocol, or the Rust code.
+The [Lean model](formal/Antikythera.lean) checks the algebra of the invitation proof, not the security of Fiat–Shamir, Ristretto, the implemented protocol, or the Rust code.
 
 ```sh
 cargo fmt --check
@@ -78,8 +78,6 @@ python3 tests/cli_e2e.py
 python3 tests/group_text_e2e.py
 python3 tests/contact_e2e.py
 ```
-
-When changing AEL or its references, update the lock with `ael --no-daemon lock` and run `ael --no-daemon check --strict --depth`. Run the tests separately.
 
 ## Maintenance policy
 

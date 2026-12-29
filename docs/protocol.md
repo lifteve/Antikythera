@@ -1,7 +1,5 @@
 # v1 integration notes
 
-This is an integration supplement. [The AEL definitions](../.ael/system.k) are authoritative for requirements, invariants, and decisions.
-
 Use the standard CLI unless implementing the versioned encrypted-envelope format. It reads UTF-8 plaintext from stdin and emits decrypted NDJSON to stdout, with diagnostics on stderr. Key material never goes on the shell command line: share an invite file and pass its path.
 
 | Method/path | Purpose |
