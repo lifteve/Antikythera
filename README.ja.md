@@ -10,6 +10,13 @@
 
 ## 検証の範囲
 
+管理ルームの権限は通常の Rust テストに含まれます。
+`cargo test --locked --test room_access -- --nocapture` で単独実行し、到達した状態数を確認できます。
+[Stateright モデル](tests/room_access.rs)では、1 ルーム・3 人・添付 1 件に限定し、
+アカウントの承認状態を固定した各ケースで、操作回数に上限を設けずに状態を探索します。
+モデル検査だけではサーバー実装の正しさは保証できません。
+HTTP の認可、永続化、SSE の切断、実際の転送は実装側で検証します。
+
 [Lean のモデル](formal/Antikythera.lean) は招待の Schnorr 所持証明の代数だけを検証します。実際の Fiat–Shamir 変換や Rust 実装の安全性を証明するものではありません。
 Lean のツールチェーン管理に elan を使う場合は、`(cd formal && lean -DwarningAsError=true Antikythera.lean)` で確認できます。
 

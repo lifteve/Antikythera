@@ -79,6 +79,22 @@ python3 tests/group_text_e2e.py
 python3 tests/contact_e2e.py
 ```
 
+### Check managed room permissions
+
+Run `cargo test --locked --test room_access -- --nocapture` to check the
+[Stateright model](tests/room_access.rs) and see the reachable state count.
+The standard Rust test suite includes this check. No separate runtime is required.
+
+The model explores one managed room, three identities and one publication, with
+fixed account approvals and no step limit. Session loss represents grant expiry
+or account key rotation. Six safety properties cover authorization and access to
+history. Two witnesses check that late joins and rejoining after removal are possible.
+
+Use the model for combinations of roles and membership changes. Keep HTTP checks
+for route enforcement and test token binding, persistence, SSE disconnects and
+object transfers directly. A model check cannot prove the server implementation
+correct or guarantee revocation of previously issued URLs or keys.
+
 ## Maintenance policy
 
 - **External pull requests are not accepted.**

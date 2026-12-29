@@ -309,31 +309,25 @@ async fn approved_accounts_and_room_memberships_compose_over_http() -> Result<()
         StatusCode::OK
     );
     let roster = vec![owner.member()?, bob.member()?];
-    for (r, p) in [(&owner_room, &owner), (&bob_room, &bob)] {
+    // Sample each HTTP route once. tests/room_access.rs explores role/epoch combinations.
+    for path in [
+        "/v1/events",
+        "/v1/roster",
+        &format!("/v1/attachments/{}", "33".repeat(32)),
+        "/v1/epochs/editor",
+    ] {
         assert_eq!(
-            f.get("/v1/events", &r.token).await?.status(),
-            StatusCode::FORBIDDEN
-        );
-        assert_eq!(
-            f.get("/v1/roster", &r.token).await?.status(),
-            StatusCode::FORBIDDEN
-        );
-        assert_eq!(
-            f.get(&format!("/v1/attachments/{}", "33".repeat(32)), &r.token)
-                .await?
-                .status(),
-            StatusCode::FORBIDDEN
-        );
-        let attempted = Message::encrypt(p, &roster, b"must not write")?;
-        assert_eq!(
-            f.post("/v1/messages", Some(&r.token), &attempted)
-                .await?
-                .status(),
-            StatusCode::FORBIDDEN
+            f.get(path, &bob_room.token).await?.status(),
+            StatusCode::FORBIDDEN,
+            "{path}"
         );
     }
+    // Even the editor cannot send data before activating the first epoch.
+    let attempted = Message::encrypt(&owner, &roster, b"must not write")?;
     assert_eq!(
-        f.get("/v1/epochs/editor", &bob_room.token).await?.status(),
+        f.post("/v1/messages", Some(&owner_room.token), &attempted)
+            .await?
+            .status(),
         StatusCode::FORBIDDEN
     );
     let editor: Editor = f
