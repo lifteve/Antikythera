@@ -32,3 +32,16 @@ form button:hover { background: var(--blue) }
 @media (max-width: 540px) {
   dialog { width: 100%; max-width: 100%; height: 100dvh; border-radius: 0 }
 }
+
+#attach { color: var(--blue); background: transparent }
+#attach:hover { background: #e1edf5 }
+#selection { display: flex; align-items: center; justify-content: space-between; padding: 0 16px; gap: 8px }
+#filename { overflow-wrap: anywhere }
+#log small, #log a, #log button { display: block }
+#log a { font-weight: 600 }
+#log button { padding: 4px 0 }
+#log small { color: #374957 }
+#log .file { min-width: min(210px, 85%) }
+#log .file b { display: block }
+#log progress { display: block; width: 100%; max-width: 200px }
+@media (max-width: 400px) { form { gap: 6px; padding-inline: 8px } }
