@@ -100,3 +100,10 @@ form button:hover { background: var(--blue) }
 #requests ul { margin-top: 4px }
 #roster:has(li) #count { color: #9a4600 }
 #roster:has(li) #participants { max-height: 7vh; overflow: auto }
+
+#setup ol { padding-left: 22px }
+#setup li { display: list-item; padding: 8px 0 }
+#command { display: block; overflow-wrap: anywhere; padding: 12px; background: #edf3f7 }
+#agentNotice { display: block; margin: 6px 0; color: #7b3700 }
+#inviteAgent { display: inline-block; margin-right: 16px; font-size: .9rem }
+#links { gap: 8px; flex-wrap: wrap }

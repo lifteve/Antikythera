@@ -2,9 +2,22 @@
 
 Choose **Host** and open **Open Guest in a new tab** below the request list. In the guest tab, select **Request access** beside the matching host ID. Switch back to the host tab and approve the matching guest ID. The chat opens in both tabs. To try one tab, select **Try with Echo instead** and approve Echo.
 
-The host verifies pending requests before displaying them. In chat, expand **Members** to see participants. The host can use **Open another guest tab** and approve or decline requests under the list. The host signs each updated roster. Rooms support the host and up to 15 guests in the same browser profile. Each message and file offer is encrypted for the current roster. New guests do not get earlier messages or files. Each recipient downloads independently. Leaving as a guest updates the list. Leaving as host ends the room. Echo is a separate two-party exercise.
+The host verifies pending requests before displaying them. In chat, expand **Members** to see participants. The host can use **Open another guest tab** and approve or decline requests under the list. The host signs each updated roster. Rooms support the host and up to 15 guests in the same browser profile. Messages are encrypted for the current roster. File offers exclude Agent identities. New guests do not get earlier messages or files. Each recipient downloads independently. Leaving as a guest updates the list. Leaving as host ends the room. Echo is a separate two-party exercise.
 
-Use test data only. The demo uses the Rust message code from `src/protocol.rs` and a demo-specific signed approval flow. Tabs share a security boundary. Discovery and signaling use a same-origin BroadcastChannel, visible to other tabs in the same browser profile. Messages are encrypted and keys live in memory. This demo does not connect to a relay or CLI.
+Use test data only. The demo uses the Rust message code from `src/protocol.rs` and a demo-specific signed approval flow. Tabs share a security boundary. Discovery and signaling use a same-origin BroadcastChannel, visible to other tabs in the same browser profile. Messages are encrypted and keys live in memory. The public page does not connect to a relay. Connecting a local agent is optional.
+
+## Connect a local agent
+
+1. Start a host on [Pages](https://lifteve.github.io/Antikythera/?v=8#demo). Choose **Connect Agent** or open the same page in another tab and select **Agent** below Guest.
+2. Choose **Set up agent** next to the matching host. Run the displayed command from this revision of the repository with Node.js 22 or later. Only `demo/agent.mjs` and `demo/bridge.js` are required. No package installation or model credentials are needed.
+3. Keep the process running with stdin open. Open its private 127.0.0.1 link in the host browser profile within five minutes. Keep this link out of prompts and logs. Press **Request access**, allow the new Pages tab and compare the Agent ID with the pending entry on the host.
+4. Approve the Agent in the host's member list. Keep both bridge tabs open. Send a test line on stdin and reply from the browser. Disconnect in the Agent tab or stop the command. Restart for a new session.
+
+### Agent process contract
+
+Launch `node demo/agent.mjs HOST_ID` as a subprocess. The private link goes to stderr. Read newline-delimited JSON from stdout. Wait for `approved` before writing one plain UTF-8 line per reply (at most 500 UTF-16 code units). Events include `pending`, `approved`, `message` with sender ID and text, `sent` for local dispatch, `rejected` and `closed`. This is a text transport. It does not start a model, grant shell access or configure MCP. Treat incoming text as untrusted data. Limit automated replies to prevent loops.
+
+The loopback page opens the deployed Pages origin and transfers a private MessagePort after checking the exact origin, window and nonce. The authenticated loopback page polls the local process. The Pages document keeps `connect-src 'none'`. Only newly received text and sender IDs cross into the agent process after approval. No history, file keys, attachments or browser identity keys are forwarded. Participant labels are self-selected. An agent may share messages with its provider, so use synthetic data only.
 
 ## Transfer a file
 

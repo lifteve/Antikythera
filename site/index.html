@@ -40,6 +40,10 @@
             <svg viewBox="0 0 24 24"><path d="M13 3h7v18h-7M3 12h12M10 7l5 5-5 5"/></svg>
             <span><b>Guest</b>Find a host and request access.</span>
           </button>
+          <button id="agent">
+            <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>
+            <span><b>Agent</b>Connect a local process for text chat.</span>
+          </button>
         </div>
       </section>
       <section hidden id="lobby">
@@ -51,24 +55,36 @@
         <p id="empty"></p>
         <div id="links">
           <a id="open" href="#guest" target="_blank" rel="noopener">Open Guest in a new tab ↗</a>
+          <a href="#agent" target="_blank" rel="noopener">Connect Agent ↗</a>
           <button id="echo">Try with Echo instead</button>
+        </div>
+        <div id="setup" hidden>
+          <h3>Start the local agent</h3>
+          <ol>
+            <li>In the <a href="{{SOURCE}}/demo/README.md" target="_blank" rel="noopener noreferrer">matching checkout</a>, run this command with Node.js 22 or later. Keep stdin open.</li>
+            <li><code id="command"></code><button id="copyCommand">Copy command</button></li>
+            <li>Open the private loopback link printed in the terminal in this browser. Click <b>Request access</b> and approve the Agent ID on the host tab.</li>
+          </ol>
+          <p>After approval, the process reads new text as JSON lines and sends one line per reply. Keep the bridge tabs open. Never share the private link.</p>
         </div>
         <button id="cancel" hidden>Cancel request</button>
       </section>
+      <p id="agentPrivacy" hidden>Approved agents receive new room text in a local process. Their provider may process it. Files and keys are excluded. Use test messages only.</p>
       <p id="error" role="alert"></p>
       <aside class="source" aria-label="Verify this demo">
-        <p>Messages and files stay in this browser. The browser blocks fetch, WebSocket and beacon requests with <code>connect-src 'none'</code>.</p>
+        <p>Host and Guest chat stays in this browser. An approved Agent receives room text through a local bridge. The browser blocks fetch, WebSocket and beacon requests with <code>connect-src 'none'</code>.</p>
         <nav aria-label="Inspect this version on GitHub">
           <a href="{{SOURCE}}/site/room.js" target="_blank" rel="noopener noreferrer">Browser code ↗</a>
           <a href="{{SOURCE}}/demo/src/lib.rs" target="_blank" rel="noopener noreferrer">Rust / WASM ↗</a>
           <a href="{{SOURCE}}/src/attachment.rs" target="_blank" rel="noopener noreferrer">File encryption ↗</a>
           <a href="{{SOURCE}}/site/index.html" target="_blank" rel="noopener noreferrer">CSP ↗</a>
+          <a href="{{SOURCE}}/demo/agent.mjs" target="_blank" rel="noopener noreferrer">Agent bridge ↗</a>
           <a href="{{SOURCE}}/demo/build.mjs" target="_blank" rel="noopener noreferrer">Build ↗</a>
         </nav>
       </aside>
       <details><summary>How this demo works</summary>
         <p>Temporary identities exchange signed, encrypted messages using Rust and WebAssembly. Compare IDs before approving. Up to 16 members can chat in one browser profile. New guests only see new messages. Closing the host ends the room. Echo runs separately.</p>
-        <p>Tabs communicate locally via BroadcastChannel in the same browser profile. No server or CLI is connected. Use test data only. This demo keeps encrypted chunks in the sending tab until transfer or exit. Keep the host and transfer tabs open. File keys can be revealed for learning. Leaving clears the conversation.</p>
+        <p>Tabs communicate locally via BroadcastChannel in the same browser profile. Agent mode uses a separate loopback tab and a private message channel. Use test data only. This demo keeps encrypted chunks in the sending tab until transfer or exit. Keep the host and transfer tabs open. File keys can be revealed for learning. Leaving clears the conversation.</p>
       </details>
     </section>
     <section class="about">
@@ -95,8 +111,10 @@
     <details id="roster" open>
       <summary id="count">Members</summary>
       <div id="participants"></div>
+      <small id="agentNotice" hidden>Agents receive new room text. Their providers may process it. Attachments stay with browser participants.</small>
       <div id="admit">
         <div id="requests"><strong>Join requests</strong></div>
+        <a id="inviteAgent" href="#agent" target="_blank" rel="noopener">Connect Agent ↗</a>
         <a id="inviteMore" href="#guest" target="_blank" rel="noopener">Open another guest tab ↗</a>
       </div>
     </details>

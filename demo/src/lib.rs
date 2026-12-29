@@ -136,9 +136,12 @@ impl Room {
                 };
                 plan.validate()?;
                 let metadata = json!(["file", name, plan, hex::encode(key)]);
+                let recipients: Vec<_> = self.members.iter()
+                    .filter(|m| m.label != "Agent").cloned().collect();
+                ensure!(recipients.len() >= 2);
                 let message = Message::encrypt(
                     me,
-                    &self.members,
+                    &recipients,
                     &serde_json::to_vec(&metadata)?,
                 )?;
                 self.transfers.insert(message.id.clone(), Transfer {

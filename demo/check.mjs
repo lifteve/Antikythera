@@ -118,3 +118,17 @@ const longText = "x".repeat(4000);
 const broadcast = full("send", {text:longText});
 for (const member of guests) assert.equal(member("receive", {message:broadcast}), longText);
 console.log("PASS: 16 members, long group message, rejected 17th member");
+
+const agent = client();
+host("request", agent("join", {offer, name:"Agent"}));
+assert.throws(() => agent("send",{text}));
+const withAgent = host("approve");
+guest("accept", withAgent);
+agent("accept", withAgent);
+const note = host("send",{text});
+assert.equal(agent("receive",{message:note}),text);
+const noFiles = host("send_file", file);
+assert.throws(() => agent("receive_file",{message:noFiles}));
+assert.deepEqual(guest("receive_file",{message:noFiles}),file);
+assert.throws(() => agent("send_file",file));
+console.log("PASS: agent admission, text and file exclusion");

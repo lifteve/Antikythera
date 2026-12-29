@@ -73,6 +73,11 @@ function stop() {
     if (s.host) post("offline");
     s.bus.close();
   }
+  if (s.bridge) {
+    s.bridge.postMessage({type:"closed"});
+    s.bridge.close();
+  }
+  $("setup").hidden = $("agentPrivacy").hidden = true;
   clearInterval(s.timer);
   clearFile();
   s.receiving?.writer?.abort().catch(() => {});
@@ -92,9 +97,9 @@ function stop() {
   document.title = "Antikythera";
 }
 
-async function start(host, notice = "") {
+async function start(host, notice = "", agentSetup = false, bridge = null) {
   stop();
-  const s = session = {host, people:new Map(), seen:new Map(), rows: new Map(), files: new Map(), urls: []};
+  const s = session = {host, agentSetup, bridge, people:new Map(), seen:new Map(), rows: new Map(), files: new Map(), urls: []};
   $("choose").hidden = true;
   $("lobby").hidden = true;
   $("error").textContent = "";
@@ -103,19 +108,22 @@ async function start(host, notice = "") {
       Uint8Array.from(atob($("wasm").textContent), c => c.charCodeAt(0))
     );
     if (s !== session) return;
-    s.bus = new BroadcastChannel("antikythera-demo-v7");
+    s.bus = new BroadcastChannel("antikythera-demo-v8");
     s.id = crypto.randomUUID();
     if (host) {
       s.me = client(compiled);
       s.offer = s.me("create");
       s.id = s.offer.member.id;
     }
-    $("title").textContent = host ? "Host " + short(s.id) : "Guest";
+    $("title").textContent = host ? "Host " + short(s.id) : (agentSetup || bridge) ? "Agent" : "Guest";
     document.title = $("title").textContent;
     $("status").textContent = notice + (host ? "Listening for guests. Keep this tab open." : "Choose a host in this browser to request access.");
     $("heading").textContent = host ? "Join requests" : "Available hosts";
     $("empty").textContent = host ? "No requests yet. Open a guest tab to join." : "No hosts found. Select Host in another tab.";
     $("links").hidden = !host;
+    $("agentPrivacy").hidden = !(agentSetup || bridge);
+    if (agentSetup) $("status").textContent = "Select the host your local agent should request to join.";
+    if (bridge) $("status").textContent = "Preparing the agent request…";
     $("cancel").hidden = true;
     $("empty").hidden = $("list").hidden = $("heading").hidden = false;
     $("lobby").hidden = false;
@@ -128,6 +136,9 @@ async function start(host, notice = "") {
     };
     s.timer = setInterval(() => {
       const stale = time => Date.now() - time > 75000;
+      if (s.bridge && (!window.opener || window.opener.closed || Date.now() - s.heartbeat > 90000)) {
+        return start(false,"Agent disconnected. ");
+      }
       if (s.target && s.target !== "echo") {
         if (stale(s.last)) return start(host, "Connection timed out. ");
         post("ping", s.target);
@@ -137,7 +148,7 @@ async function start(host, notice = "") {
       if (host) post("online");
       for (const [id, item] of s.rows) if (stale(item.seen)) remove(id);
     }, 5000);
-    post(host ? "online" : "discover");
+    if (!bridge) post(host ? "online" : "discover");
   } catch {
     if (s !== session) return;
     stop();
@@ -151,6 +162,7 @@ function request(id) {
   s.last = Date.now();
   s.me = client(compiled);
   $("list").hidden = $("heading").hidden = true;
+  $("cancel").textContent = "Cancel request";
   $("cancel").hidden = false;
   $("cancel").focus();
   $("status").textContent = "Contacting Host " + short(id) + "…";
@@ -162,7 +174,12 @@ function enqueue(id, data) {
   const verified = s.me("inspect", data);
   const echo = id === "echo";
   if (!echo && verified.id !== id) return;
-  const label = echo ? "Echo" : "Guest " + short(id);
+  const agent = verified.name === "Agent";
+  const label = echo ? "Echo" : (agent ? "Agent " : "Guest ") + short(id);
+  if (agent) {
+    $("agentPrivacy").hidden = false;
+    $("agentNotice").hidden = false;
+  }
   row(id, label, [
     ["Approve", () => {
       if (s.people.size >= 16) {
@@ -213,9 +230,11 @@ function count(s) {
 
 function display(s, roster) {
   const people = new Map();
+  s.agents = new Set(roster.members.filter(m => m.label === "Agent").map(m => m.id));
+  $("agentNotice").hidden = !s.agents.size;
   const nodes = roster.members.map(({id}, i) => {
     const name = i === 0 ? "Host " + short(id) :
-      s.target === "echo" ? "Echo" : "Guest " + short(id);
+      s.target === "echo" ? "Echo" : (s.agents.has(id) ? "Agent " : "Guest ") + short(id);
     people.set(id, name);
     const item = document.createElement("span");
     item.title = id;
@@ -226,10 +245,12 @@ function display(s, roster) {
   s.people = people;
   $("participants").replaceChildren(...nodes);
   count(s);
-  $("inviteMore").hidden = people.size >= 16;
+  $("inviteAgent").hidden = $("inviteMore").hidden = people.size >= 16;
   const alone = people.size < 2;
   $("text").disabled = $("attach").disabled = $("sample").disabled =
     $("compose").querySelector('button[aria-label="Send"]').disabled = alone;
+  $("attach").disabled = $("sample").disabled = people.size - s.agents.size < 2;
+  if ($("attach").disabled) clearFile();
   $("warning").textContent = alone ? "Waiting for another guest." : "";
   for (const t of s.files.values()) {
     if (t.echo) continue;
@@ -241,6 +262,12 @@ function display(s, roster) {
   s.active = true;
   s.last = Date.now();
   s.sent = 0;
+  if (s.bridge) {
+    $("status").textContent = "Connected to Host " + short(s.target) + ". Leave this tab open for text chat.";
+    $("cancel").textContent = "Disconnect agent";
+    s.bridge.postMessage({type:"approved"});
+    return;
+  }
   if (s.host) $("requests").append($("list"));
   else s.rows.clear();
   $("lobby").hidden = true;
@@ -258,7 +285,9 @@ function route(s, {type, from, to, data}) {
   if (to && to !== s.id) return;
   if (s.target === "echo") return;
   if (!s.active && !s.host && type === "online" && valid(from)) {
-    row(from, "Host " + short(from), [["Request access", () => request(from)]]);
+    if (s.bridge) return;
+    row(from, "Host " + short(from), s.agentSetup ?
+      [["Set up agent", () => setupAgent(from)]] : [["Request access", () => request(from)]]);
     const item = s.rows.get(from);
     if (item) item.seen = Date.now();
     return;
@@ -287,9 +316,10 @@ function route(s, {type, from, to, data}) {
     if (type === "pong") s.last = Date.now();
     if (type === "declined" && !s.active) return start(false, "Request declined. ");
     if (type === "offer" && data.member.id === from && !s.guest) {
-      const join = s.me("join", {offer:data, name:"Guest"});
+      const join = s.me("join", {offer:data, name:s.bridge ? "Agent" : "Guest"});
       s.id = s.guest = join.member.id;
-      $("title").textContent = "Guest " + short(s.id);
+      $("title").textContent = (s.bridge ? "Agent " : "Guest ") + short(s.id);
+      s.bridge?.postMessage({type:"pending",id:s.id});
       $("status").textContent = "Waiting for approval. Switch to the Host " + short(from) + " tab and approve your guest ID.";
       return post("join", from, join);
     }
@@ -300,8 +330,11 @@ function route(s, {type, from, to, data}) {
   }
   if (!s.active || !s.people.has(from) || from === s.id) return;
   if ((type === "message" || type === "file") && data.sender !== from) return;
-  if (type === "message") record(s.me("receive", {message:data}), data, false);
-  else transfer(s, type, data, from);
+  if (type === "message") {
+    const text = s.me("receive", {message:data});
+    if (s.bridge) s.bridge.postMessage({type:"message",sender:from,text});
+    else record(text, data, false);
+  } else if (!s.bridge) transfer(s, type, data, from);
 }
 
 function record(text, envelope, mine) {
@@ -565,7 +598,7 @@ function fileRow(s, message, info, source, echo) {
   t.sender = message.sender;
   if (source && !echo) {
     t.recipients = new Map();
-    for (const id of s.people.keys()) if (id !== s.id) t.recipients.set(id, {index:0});
+    for (const id of s.people.keys()) if (id !== s.id && !s.agents.has(id)) t.recipients.set(id, {index:0});
     t.total = t.recipients.size;
     t.delivered = 0;
   }
@@ -725,4 +758,67 @@ function transfer(s, type, data, from) {
   }
 }
 
-if (location.hash === "#guest") start(false);
+function setupAgent(id) {
+  $("command").textContent = "node demo/agent.mjs " + id;
+  $("copyCommand").textContent = "Copy command";
+  $("setup").hidden = false;
+  $("status").textContent = "Selected Host " + short(id);
+  $("setup").scrollIntoView({block:"nearest"});
+}
+$("copyCommand").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($("command").textContent);
+    $("copyCommand").textContent = "Copied";
+  } catch { $("copyCommand").textContent = "Select the command to copy"; }
+};
+$("agent").onclick = () => start(false, "", true);
+
+// Only a tab opened by the local helper can bind this disposable Agent identity.
+function connectAgent(port, nonce) {
+  const origin = "http://127.0.0.1:" + port;
+  const parent = window.opener;
+  history.replaceState(null, "", "#demo");
+  if (!parent || port > 65535 || window !== top) return;
+  $("choose").hidden = true;
+  $("error").textContent = "Connecting to local agent…";
+  const timeout = setTimeout(() => {
+    window.removeEventListener("message", bind);
+    $("error").textContent = "Agent unavailable. Restart the local command.";
+  }, 15000);
+  async function bind(event) {
+    if (event.origin !== origin || event.source !== parent || event.data?.nonce !== nonce ||
+        !valid(event.data.host) || event.ports.length !== 1) return;
+    clearTimeout(timeout);
+    window.removeEventListener("message", bind);
+    const link = event.ports[0];
+    await start(false, "", false, link);
+    const s = session;
+    if (s?.bridge !== link) return;
+    s.heartbeat = Date.now();
+    link.onmessage = ({data}) => {
+      if (session !== s) return;
+      if (data.type === "disconnect") return start(false, "Agent disconnected. ");
+      if (data.type === "heartbeat") {
+        s.heartbeat = Date.now();
+        return;
+      }
+      if (!s.active || data.type !== "send" || typeof data.text !== "string" ||
+          !data.text.trim() || data.text.length > 500) return;
+      try {
+        if (s.sent >= 256) throw Error();
+        const message = s.me("send", {text:data.text});
+        for (const id of s.people.keys()) if (id !== s.id) post("message", id, message);
+        s.sent++;
+        link.postMessage({type:"sent"});
+      } catch { start(false, "Agent send failed. "); }
+    };
+    request(event.data.host);
+  }
+  window.addEventListener("message", bind);
+  parent.postMessage(nonce, origin);
+}
+
+const pairing = /^#bridge=([1-9][0-9]{0,4})\.([0-9a-f-]{36})$/.exec(location.hash);
+if (pairing) connectAgent(Number(pairing[1]),pairing[2]);
+else if (location.hash === "#guest") start(false);
+else if (location.hash === "#agent") start(false, "", true);
