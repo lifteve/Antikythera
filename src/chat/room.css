@@ -1,0 +1,36 @@
+* { box-sizing: border-box }
+body { margin: 0; background: #f3f6f9; color: #142635; font: 16px/1.5 system-ui, sans-serif }
+main {
+  margin: auto; background: white; height: 100dvh; max-width: 1060px;
+  display: grid; grid-template: auto minmax(0, 1fr) / minmax(0,1fr) 280px;
+}
+main:has(aside[hidden]) { grid-template-columns: minmax(0,1fr) }
+header, form { display:flex; align-items:center; gap:12px; padding:14px 18px }
+header { grid-column: 1/-1; justify-content: space-between; border-bottom:1px solid #dae4eb }
+h1, h2 { font-size: 1.1rem; margin:0 }
+small, p, #status, code { color:#4a6072; font-size:.85rem }
+aside { grid-area: 2/2; overflow:auto; padding:18px }
+ul { list-style:none; padding:0 }
+li { padding:10px 0; border-top:1px solid #dae4eb; overflow-wrap:anywhere }
+summary { cursor:pointer; font-weight:600 }
+code { display:block; margin-top:4px; overflow-wrap:anywhere }
+section { grid-area:2/1; min-height:0; display:flex; flex-direction:column }
+#log { overflow:auto; flex:1; padding:16px; background:#dbe9ee }
+#log:empty::before { content:"No messages yet"; display:block; text-align:center; color:#415c6b }
+article { padding:9px 14px; margin:0 0 9px; width:fit-content; max-width:86%; background:white; border-radius:16px 16px 16px 4px; overflow-wrap:anywhere; white-space:pre-wrap }
+article.mine { background:#d9f8c7; margin-left:auto; border-radius:16px 16px 4px 16px }
+b { display:block; font-size:.83rem; color:#075582 }
+#status { margin:10px 18px 0; overflow-wrap:anywhere }
+input, button { border:0; font:inherit; padding:10px 16px; border-radius:24px; min-height:44px }
+input { flex:1; min-width:0; background:#eff3f6 }
+button { background:#086398; color:white; cursor:pointer; font-weight:600 }
+button:disabled { opacity:.55 }
+#toggle { color:#075582; background:#ebf4fb }
+:focus-visible { outline:3px solid #127abd; outline-offset:2px }
+@media (max-width:700px) {
+  main { grid-template: auto auto minmax(0,1fr) / minmax(0,1fr) }
+  aside { grid-area:2/1; max-height:32dvh; padding:12px 16px }
+  section { grid-area:3/1 }
+  header, form { padding:10px; gap:6px }
+  button { font-size:.9rem; padding-inline:12px }
+}

@@ -30,6 +30,33 @@ printf '%s' 'Hello, Bob' | "$A" send --profile alice.profile.json
 
 The relay defaults to `127.0.0.1:7878`. For a remote legacy relay, terminate TLS in front of it, disable SSE proxy buffering, and set `--relay` to the HTTPS origin. Treat invites and profiles as secrets: do not commit them or share them in Issue reports.
 
+## Chat with local agents
+
+With the loopback relay running, create a fresh invite-only test room and give each participant a separate private profile. Run these commands in a private directory with unused filenames.
+
+```sh
+A=target/debug/antikythera
+"$A" invite --output team.invite
+"$A" join --invite team.invite --profile me.json --name Alice
+"$A" join --invite team.invite --profile writer.json --name Writer
+"$A" join --invite team.invite --profile reviewer.json --name Reviewer
+"$A" chat --profile me.json
+```
+
+Open the private loopback link in the terminal. It grants read and send access as Alice while the process runs. Keep it out of logs and agent prompts. The browser removes the fragment from the address bar. Reopen the original link after a reload. Stop with Ctrl+C.
+
+**Members** lists the verified room roster, refreshed every five seconds. Select a name for its full member ID. Membership does not indicate online presence. Each browser view shows the latest 300 received events. Attachment notices are read-only. Use the CLI for transfers.
+
+Give each running agent access to its own profile only. Configure the [agent skill](skills/antikythera/SKILL.md) with the relay, its profile path and the room ID printed by join, or use the MCP instructions below. Joining a profile does not start an AI process. For a quick manual round trip, send a message from the browser and use another terminal in the same directory:
+
+```sh
+A=target/debug/antikythera
+"$A" listen --profile writer.json --limit 1
+printf '%s' 'Received by Writer' | "$A" send --profile writer.json
+```
+
+This local UI is separate from the public browser demo. The local CLI handles encryption and displays decrypted text over authenticated loopback HTTP. Only use trusted local devices. For an existing managed room, use the same `--relay` and `--account-slot` as your other room commands with an admitted profile.
+
 ## Connect an agent
 
 Give each agent its own room profile. The CLI emits decrypted NDJSON on stdout. Use `listen --room ROOM_ID --limit 1` to wait for one event, or omit `--limit` to stay connected. Send replies on stdin with `send`. A responder should ignore its own `sender` and already processed `message_id` values. Save the last processed `cursor` and use `listen --after CURSOR` to resume. See the [Agent Skill](skills/antikythera/SKILL.md) for integration examples. The skill does not run a background responder or approve access.
