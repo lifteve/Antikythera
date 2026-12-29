@@ -9,7 +9,7 @@ function client(module) {
       crypto.getRandomValues(new Uint8Array(api.memory.buffer, ptr, size));
     }}
   });
-  return (op, data = {}) => {
+  const call = (op, data = {}) => {
     const json = new TextEncoder().encode(JSON.stringify({...data, op}));
     if (json.length > 65536) throw Error("Request too large");
     const ptr = api.buffer();
@@ -18,6 +18,15 @@ function client(module) {
     if (!length) throw Error("Rejected by room");
     return JSON.parse(new TextDecoder().decode(new Uint8Array(api.memory.buffer, ptr, length)));
   };
+  call.chunk = (id, index, bytes) => {
+    const ptr = api.file_buffer(bytes.length);
+    if (!ptr) throw Error("Chunk too large");
+    new Uint8Array(api.memory.buffer, ptr, bytes.length).set(bytes);
+    const length = call("chunk", {id, index});
+    const output = api.file_buffer(length);
+    return new Uint8Array(api.memory.buffer, output, length).slice();
+  };
+  return call;
 }
 
 function post(type, to, data) {
@@ -62,6 +71,9 @@ function stop() {
     s.bus.close();
   }
   clearInterval(s.timer);
+  clearFile();
+  s.receiving?.writer?.abort().catch(() => {});
+  for (const url of s.urls) URL.revokeObjectURL(url);
   session = null;
   $("chat").close();
   $("list").replaceChildren();
@@ -77,14 +89,14 @@ function stop() {
 
 async function start(host, notice = "") {
   stop();
-  const s = session = {host, rows: new Map()};
+  const s = session = {host, rows: new Map(), files: new Map(), urls: []};
   $("choose").hidden = true;
   $("lobby").hidden = true;
   $("error").textContent = "";
   try {
-    compiled ??= await WebAssembly.compile(await (await fetch("./room.wasm?v=2")).arrayBuffer());
+    compiled ??= await WebAssembly.compile(await (await fetch("./room.wasm?v=4")).arrayBuffer());
     if (s !== session) return;
-    s.bus = new BroadcastChannel("antikythera-demo-v2");
+    s.bus = new BroadcastChannel("antikythera-demo-v4");
     s.id = crypto.randomUUID();
     if (host) {
       s.me = client(compiled);
@@ -189,6 +201,7 @@ function route(s, {type, from, to, data}) {
   if (type === "left" || type === "cancel") return start(s.host, "The other tab left. ");
   if (s.active) {
     if (type === "message") record(s.me("receive", {message:data}), data, false);
+    else transfer(s, type, data);
     return;
   }
   if (type === "declined") return start(false, "Request declined. ");
@@ -233,18 +246,21 @@ function record(text, envelope, mine) {
   $("log").scrollTop = $("log").scrollHeight;
   $("inspect").hidden = false;
   $("payload").textContent = JSON.stringify(envelope, null, 2);
+  return bubble;
 }
 
 $("compose").onsubmit = event => {
   event.preventDefault();
   const s = session;
   const text = $("text").value.trim();
-  if (!s?.active || !text) return;
+  const file = $("file").files[0];
+  if (!s?.active || (!file && !text)) return;
   if (s.sent >= 256) {
     $("warning").textContent = "Message limit reached. Leave and start another room.";
     return;
   }
   try {
+    if (file) return offerFile(s, file);
     const message = s.me("send", {text});
     if (s.target === "echo") {
       const reply = s.echo("send", {text:"Echo · " + s.echo("receive", {message})});
@@ -284,4 +300,184 @@ $("chat").oncancel = event => {
   $("leave").click();
 };
 window.addEventListener("pagehide", stop);
+const CHUNK = 10 * 1024 * 1024;
+const format = size => size < 1024 ? size + " B" : size < 1048576 ?
+  Math.ceil(size / 1024) + " KiB" : (size / 1048576).toFixed(1) + " MiB";
+
+function clearFile() {
+  $("file").value = "";
+  $("selection").hidden = true;
+  $("filename").textContent = "";
+  $("text").hidden = false;
+  $("text").required = true;
+}
+
+$("attach").onclick = () => $("file").click();
+$("clear").onclick = clearFile;
+$("file").onchange = () => {
+  const file = $("file").files[0];
+  $("warning").textContent = "";
+  if (!file) return clearFile();
+  if (file.size > 100 * CHUNK) {
+    clearFile();
+    $("warning").textContent = "Choose a file up to 1,000 MiB.";
+    return;
+  }
+  $("filename").textContent = file.name + " · " + format(file.size);
+  $("selection").hidden = false;
+  $("text").hidden = true;
+  $("text").required = false;
+};
+
+function offerFile(s, file) {
+  const message = s.me("send_file", {name:file.name, size:file.size});
+  if (s.target === "echo") {
+    const info = s.echo("receive_file", {message});
+    fileRow(s, message, info, file, true);
+  } else {
+    post("file", s.target, message);
+    fileRow(s, message, file, file, false);
+  }
+  s.sent++;
+  clearFile();
+}
+
+function fileRow(s, message, info, source, echo) {
+  const {id} = message;
+  const name = info.name.replace(/[\\/\x00-\x1f\u202a-\u202e\u2066-\u2069]/g, "_");
+  const row = record("", message, !!source);
+  row.classList.add("file");
+  row.removeAttribute("aria-label");
+  const label = document.createElement("b");
+  label.textContent = name;
+  const status = document.createElement("small");
+  status.textContent = format(info.size) + (source && !echo ? " · Waiting for acceptance" : "");
+  const progress = document.createElement("progress");
+  progress.setAttribute("aria-label", "Transfer progress");
+  progress.hidden = true;
+  row.prepend(label, status, progress);
+  const t = {id, name, size:info.size, source, echo, row, status, progress, index:0, parts:[]};
+  s.files.set(id, t);
+  if (!source || echo) {
+    const accept = document.createElement("button");
+    accept.textContent = echo ? "Receive as Echo" : "Receive file";
+    row.append(accept);
+    accept.onclick = async () => {
+      if (s.receiving) {
+        $("warning").textContent = "Finish the current download first.";
+        return;
+      }
+      s.receiving = t;
+      accept.disabled = true;
+      try {
+        if (t.size > 64 * 1024 * 1024 && window.showSaveFilePicker) {
+          const handle = await window.showSaveFilePicker({suggestedName:name});
+          if (s !== session) return;
+          t.writer = await handle.createWritable();
+          if (s !== session) return void t.writer.abort().catch(() => {});
+        }
+      } catch {
+        s.receiving = null;
+        accept.disabled = false;
+        status.textContent = "File not saved. Choose a destination to continue.";
+        return;
+      }
+      accept.remove();
+      $("warning").textContent = "";
+      nextChunk(s, t);
+    };
+  }
+  $("log").scrollTop = $("log").scrollHeight;
+}
+
+function nextChunk(s, t) {
+  t.status.textContent = "Receiving · " + format(t.size);
+  if (t.echo) sendChunk(s, t);
+  else post("pull", s.target, {id:t.id, index:t.index});
+}
+
+function fail(s, t) {
+  if (!t || s !== session) return;
+  t.writer?.abort().catch(() => {});
+  t.status.textContent = "Transfer failed. Send the file again.";
+  t.parts = [];
+  t.progress.hidden = true;
+  s.files.delete(t.id);
+  if (s.receiving === t) s.receiving = null;
+  if (!t.echo) post("failed", s.target, {id:t.id});
+}
+
+async function sendChunk(s, t) {
+  if (t.reading) return;
+  t.reading = true;
+  try {
+    const offset = t.index * CHUNK;
+    const bytes = await t.source.slice(offset, offset + CHUNK).arrayBuffer();
+    if (s !== session || !s.files.has(t.id)) return;
+    const data = s.me.chunk(t.id, t.index, new Uint8Array(bytes));
+    t.reading = false;
+    if (t.echo) return receiveChunk(s, t, data);
+    post("block", s.target, {id:t.id, index:t.index, data});
+    t.index++;
+    updateProgress(t);
+  } catch { fail(s, t); }
+}
+
+function updateProgress(t) {
+  t.progress.hidden = false;
+  t.progress.value = Math.min(1, t.index * CHUNK / Math.max(1, t.size));
+  t.status.textContent = Math.round(100 * t.progress.value) + "% · " + format(t.size);
+}
+
+async function receiveChunk(s, t, data) {
+  if (t.writing) return;
+  t.writing = true;
+  try {
+    const bytes = (t.echo ? s.echo : s.me).chunk(t.id, t.index, data);
+    if (t.writer) await t.writer.write(bytes);
+    else t.parts.push(new Blob([bytes]));
+    if (s !== session || !s.files.has(t.id)) return;
+    t.index++;
+    updateProgress(t);
+    t.writing = false;
+    if (t.index * CHUNK < t.size) return nextChunk(s, t);
+    if (t.writer) await t.writer.close();
+    if (s !== session || !s.files.has(t.id)) return;
+    if (!t.writer) {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob(t.parts, {type:"application/octet-stream"}));
+      s.urls.push(link.href);
+      link.download = t.name;
+      link.textContent = "Download";
+      t.row.append(link);
+    }
+    t.status.textContent = format(t.size) + (t.writer ? " · Verified and saved" : " · Verified");
+    t.progress.hidden = true;
+    s.receiving = null;
+    s.files.delete(t.id);
+    if (!t.echo) post("done", s.target, {id:t.id});
+    $("log").scrollTop = $("log").scrollHeight;
+  } catch { fail(s, t); }
+}
+
+function transfer(s, type, data) {
+  if (type === "file") {
+    fileRow(s, data, s.me("receive_file", {message:data}), null, false);
+    return;
+  }
+  const t = s.files.get(data?.id);
+  if (!t || t.echo) return;
+  if (type === "failed") return fail(s, t);
+  if (type === "done" && t.source && t.index && t.index * CHUNK >= t.size) {
+    t.status.textContent = format(t.size) + " · Received";
+    t.progress.hidden = true;
+    s.files.delete(t.id);
+  }
+  if (data.index !== t.index) return;
+  if (type === "pull" && t.source) sendChunk(s, t);
+  if (type === "block" && s.receiving === t && data.data instanceof Uint8Array) {
+    receiveChunk(s, t, data.data);
+  }
+}
+
 if (location.hash === "#guest") start(false);

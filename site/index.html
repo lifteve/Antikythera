@@ -9,9 +9,9 @@
   <meta name="theme-color" content="#f9fafb">
   <title>Antikythera — Encrypted rooms for people and agents</title>
   <link rel="icon" href="./assets/antikythera-icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=3">
-  <link rel="stylesheet" href="./demo.css?v=2">
-  <script type="module" src="./room.js?v=3"></script>
+  <link rel="stylesheet" href="./style.css?v=4">
+  <link rel="stylesheet" href="./demo.css?v=4">
+  <script type="module" src="./room.js?v=4"></script>
 </head>
 <body>
   <header>
@@ -31,7 +31,7 @@
       <noscript>Enable JavaScript to try the room demo.</noscript>
       <section id="choose">
         <h2>Try a room in your browser</h2>
-        <p>Start with Host, then open a guest tab in the same browser. Messages stay in this browser.</p>
+        <p>Start with Host, then open a guest tab in the same browser. Send messages and files up to 1,000 MiB without leaving your browser.</p>
         <div class="roles">
           <button id="host">
             <svg viewBox="0 0 24 24"><path d="M3 21h18M6 21V3h12v18M14 12h1"/></svg>
@@ -59,7 +59,7 @@
       <p id="error" role="alert"></p>
       <details><summary>How this demo works</summary>
         <p>Two temporary identities exchange signed, encrypted messages using Rust and WebAssembly. Compare the IDs in both tabs before approving. Each room accepts one guest.</p>
-        <p>Tabs communicate locally via BroadcastChannel in the same browser profile. No server or CLI is connected. Use test messages only. Leaving clears the conversation.</p>
+        <p>Tabs communicate locally via BroadcastChannel in the same browser profile. No server or CLI is connected. Use test data only. Keep both tabs open until the file finishes transferring. Leaving clears the conversation.</p>
       </details>
     </section>
     <section class="about">
@@ -86,9 +86,14 @@
     <div id="log" role="log" aria-label="Messages" tabindex="0"></div>
     <details id="inspect" hidden><summary>Last encrypted message</summary><pre id="payload"></pre></details>
     <div id="warning" role="alert"></div>
+    <div id="selection" hidden><span id="filename"></span><button id="clear">Remove</button></div>
     <form id="compose">
+      <input type="file" id="file" hidden>
+      <button id="attach" type="button" aria-label="Attach file" title="Attach file (up to 1,000 MiB)">
+        <svg viewBox="0 0 24 24"><path d="M20 11 11 20a6 6 0 0 1-8-8L13 2a4 4 0 0 1 6 6L9 18a2 2 0 0 1-3-3l9-9"/></svg>
+      </button>
       <input id="text" aria-label="Message" maxlength="500" autocomplete="off" placeholder="Message" required autofocus>
-      <button aria-label="Send message"><svg viewBox="0 0 24 24"><path d="M3 4l18 8-18 8 3-8zM6 12h15"/></svg></button>
+      <button aria-label="Send"><svg viewBox="0 0 24 24"><path d="M3 4l18 8-18 8 3-8zM6 12h15"/></svg></button>
     </form>
   </dialog>
 </body>
