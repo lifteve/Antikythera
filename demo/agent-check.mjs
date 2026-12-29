@@ -14,18 +14,24 @@ try {
     await context.route("https://lifteve.github.io/Antikythera/**", route =>
       route.fulfill({contentType:"text/html", body:readFileSync("demo/target/pages/index.html")}));
   }
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator,"clipboard",{value:{writeText(value) { window.copied = value; }}});
+  });
   const host = await context.newPage();
   await host.goto(url);
   await host.click("#host");
-  const setup = await context.newPage();
-  await setup.goto(url);
-  await setup.click("#agent");
-  await setup.click("#list button");
+  const setup = host;
+  await host.click("#agentLink");
+  assert.equal(await host.locator("#echo").count(),0);
+  assert.equal(context.pages().length,1);
   const agents = [];
   for (const mode of ["decline","text","files"]) {
+    if (mode === "files") await host.click("#inviteAgent");
     await setup.setChecked("#agentFiles",mode === "files");
     const link = await setup.getAttribute("#openAgent","href");
     assert((await setup.innerText("#command")).includes(link));
+    assert.equal(await host.evaluate(() => window.copied),await host.innerText("#command"));
+    assert.equal(context.pages().length,agents.length + 1);
     const tab = await context.newPage();
     await tab.goto(link);
     await tab.waitForFunction(() => window.antikythera.status().state === "ready");

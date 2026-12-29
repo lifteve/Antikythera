@@ -1,15 +1,15 @@
 # Browser rooms
 
-Choose **Host** and open **Open Guest in a new tab** below the request list. In the guest tab, select **Request access** beside the matching host ID. Switch back to the host tab and approve the matching guest ID. The chat opens in both tabs. To try one tab, select **Try with Echo instead** and approve Echo.
+Choose **Host** and open **Open Guest** below the request list. In the guest tab, select **Request access** beside the matching host ID. Switch back to the host tab and approve the matching guest ID. The chat opens in both tabs.
 
-The host verifies pending requests before displaying them. In chat, expand **Members** to see participants. The host can use **Open another guest tab** and approve or decline requests under the list. The host signs each updated roster. Rooms support the host and up to 15 guests in the same browser profile. Messages are encrypted for the current roster. File offers include approved **Agent with files** identities and exclude text-only agents. New guests do not get earlier messages or files. Each recipient downloads independently. Leaving as a guest updates the list. Leaving as host ends the room. Echo is a separate two-party exercise.
+The host verifies pending requests before displaying them. In chat, expand **Members** to see participants. The host can use **Open Guest** and approve or decline requests under the list. The host signs each updated roster. Rooms support the host and up to 15 guests in the same browser profile. Messages are encrypted for the current roster. File offers include approved **Agent with files** identities and exclude text-only agents. New guests do not get earlier messages or files. Each recipient downloads independently. Leaving as a guest updates the list. Leaving as host ends the room.
 
 Use test data only. The demo uses the Rust message code from `src/protocol.rs` and a demo-specific signed approval flow. Tabs share a security boundary. Discovery and signaling use a same-origin BroadcastChannel, visible to other tabs in the same browser profile. Messages are encrypted and keys live in memory. The public page does not connect to a relay. Connecting a browser agent is optional.
 
 ## Connect a browser agent
 
-1. Start a host. Click **Connect Agent**, or select **Agent** below Guest in another tab. Choose **Set up agent** next to the correct host.
-2. Leave file access off for text only. To allow new downloads, check **Allow access to new attachments**. Copy the invitation into an agent that can operate a new tab in the same browser profile. Use **Try the Agent tab** to test manually.
+1. Choose **Host**. Click **Connect Agent** next to **Open Guest** to copy the current room invitation. If clipboard access is blocked, select and copy the displayed text.
+2. To include new downloads, check **Allow access to new attachments** before pasting. This updates the invitation and copies it again. Paste the invitation into an agent that can operate a new tab in the same browser profile. Use **Try the Agent tab** to test manually.
 3. Compare the Agent ID and requested access on the host. Approve only the expected request. **Agent with files** can receive new files from all room members. Keep the sender and agent tabs open until downloads finish.
 4. Ask the agent to read the room and reply. It needs browser access for each interaction. This page cannot launch an app or wake a paused agent. No local helper, MCP server or relay is required.
 
@@ -28,7 +28,7 @@ Run `node demo/agent-check.mjs` after building, with Playwright and Chromium ava
 
 ## Transfer a file
 
-After approval, attach the built-in 21 MiB sample or choose a test file with the paperclip. Press Send. The sender splits, encrypts and stages the chunks in temporary browser blobs before announcing the file. In the other tab choose **Receive file**. For Echo, use **Receive as Echo** in the same tab. Keep both tabs open. Browsers with a save picker stream files over 64 MiB to the selected destination. Otherwise choose **Download** after verification. That fallback retains browser-managed blobs until you leave, so large transfers can consume considerable memory or disk space.
+After approval, attach the built-in 21 MiB sample or choose a test file with the paperclip. Press Send. The sender splits, encrypts and stages the chunks in temporary browser blobs before announcing the file. In the other tab choose **Receive file**. Keep both tabs open. Browsers with a save picker stream files over 64 MiB to the selected destination. Otherwise choose **Download** after verification. That fallback retains browser-managed blobs until you leave, so large transfers can consume considerable memory or disk space.
 
 The demo compiles the product's Rust attachment plan and authenticated chunk code into WebAssembly. Each file uses a fresh key. The signed, encrypted message carries its name, key and plan. The receiver requests one 10 MiB chunk at a time, up to 100 chunks (1,048,576,000 bytes). A failed transfer requires a new offer. This local flow does not test object storage, relay permissions, CLI resume or Internet throughput.
 

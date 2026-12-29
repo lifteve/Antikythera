@@ -54,16 +54,17 @@
         <ul id="list" aria-live="polite"></ul>
         <p id="empty"></p>
         <div id="links">
-          <a id="open" href="#guest" target="_blank" rel="noopener">Open Guest in a new tab ↗</a>
-          <a id="agentLink" href="#agent" target="_blank" rel="noopener">Connect Agent ↗</a>
-          <button id="echo">Try with Echo instead</button>
+          <a id="open" href="#guest" target="_blank" rel="noopener">Open Guest ↗</a>
+          <button id="agentLink" class="primary">Connect Agent</button>
         </div>
         <div id="setup" hidden>
           <h3>Invite a browser agent</h3>
           <p>Paste this invitation into an agent that can control this browser profile. Keep the host tab open.</p>
           <label><input id="agentFiles" type="checkbox"> Allow access to new attachments</label>
+          <p id="copyStatus" role="status"></p>
           <p id="command"></p>
           <button id="copyCommand">Copy invitation</button>
+          <button id="hideSetup">Close</button>
           <a id="openAgent" target="_blank" rel="noopener">Try the Agent tab ↗</a>
         </div>
         <button id="cancel" hidden>Cancel request</button>
@@ -82,7 +83,7 @@
         </nav>
       </aside>
       <details><summary>How this demo works</summary>
-        <p>Temporary identities exchange signed, encrypted messages using Rust and WebAssembly. Compare IDs before approving. Up to 16 members can chat in one browser profile. New guests only see new messages. Closing the host ends the room. Echo runs separately.</p>
+        <p>Temporary identities exchange signed, encrypted messages using Rust and WebAssembly. Compare IDs before approving. Up to 16 members can chat in one browser profile. New guests only see new messages. Closing the host ends the room.</p>
         <p>Tabs communicate locally via BroadcastChannel in the same browser profile. Agent mode needs permission to operate this browser. Only grant access to the Agent tab. Use test data only. This demo keeps encrypted chunks in the sending tab until transfer or exit. Keep the host and transfer tabs open. File keys can be revealed for learning. Leaving clears the conversation.</p>
       </details>
     </section>
@@ -113,8 +114,8 @@
       <small id="agentNotice" hidden>Agents receive new room text. Their providers may process it. “Agent with files” can download new attachments.</small>
       <div id="admit">
         <div id="requests"><strong>Join requests</strong></div>
-        <a id="inviteAgent" href="#agent" target="_blank" rel="noopener">Connect Agent ↗</a>
-        <a id="inviteMore" href="#guest" target="_blank" rel="noopener">Open another guest tab ↗</a>
+        <a id="inviteMore" href="#guest" target="_blank" rel="noopener">Open Guest ↗</a>
+        <button id="inviteAgent">Connect Agent</button>
       </div>
     </details>
     <div id="log" role="log" aria-label="Messages" tabindex="0"></div>

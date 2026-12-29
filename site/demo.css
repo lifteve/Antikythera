@@ -106,5 +106,9 @@ form button:hover { background: var(--blue) }
 #openAgent { display: inline-block; margin: 8px }
 #command { display: block; overflow-wrap: anywhere; padding: 12px; background: #edf3f7 }
 #agentNotice { display: block; margin: 6px 0; color: #7b3700 }
-#inviteAgent { display: inline-block; margin-right: 16px; font-size: .9rem }
-#links { gap: 8px; flex-wrap: wrap }
+#inviteAgent { display: inline-block; margin-left: 12px; font-size: .9rem }
+#links { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; text-align: center }
+#links > * { padding-inline: 4px; font-size: .95rem }
+#setup { margin: 14px 0; user-select: text }
+#command { user-select: all }
+#copyStatus { color: #165b43; font-weight: 600 }
