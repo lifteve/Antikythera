@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Antikythera · Local chat</title>
+  <link rel="stylesheet" href="/room.css">
+  <script type="module" src="/room.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div><h1>Antikythera</h1><small id="room">Local chat</small></div>
+      <button id="toggle" aria-expanded="true" aria-controls="roster">Members</button>
+    </header>
+    <aside id="roster">
+      <h2>Room members</h2>
+      <p>Membership, not online status. Select a name to see the full ID.</p>
+      <ul id="people"></ul>
+    </aside>
+    <section aria-label="Conversation">
+      <div id="log" role="log" tabindex="0" aria-label="Messages"></div>
+      <div id="status" role="status">Connecting…</div>
+      <form>
+        <input disabled aria-label="Message" placeholder="Message the room" autocomplete="off" required maxlength="4096">
+        <button disabled>Send</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

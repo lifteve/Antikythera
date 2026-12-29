@@ -1,5 +1,6 @@
 mod account_cli;
 mod attachment;
+mod chat;
 mod contact;
 mod contact_cli;
 mod file_cli;
@@ -98,6 +99,11 @@ enum Action {
         profile: PathBuf,
         #[arg(long)]
         name: String,
+    },
+    /// Open a private loopback web UI for one room profile.
+    Chat {
+        #[arg(long)]
+        profile: PathBuf,
     },
     /// Encrypt the UTF-8 message on stdin and send it to current room members.
     Send {
@@ -350,13 +356,60 @@ fn print_json(data: &impl serde::Serialize) -> Result<()> {
     w.flush()?;
     Ok(())
 }
+async fn send_text(relay: &Relay, p: &Profile, data: &[u8]) -> Result<serde_json::Value> {
+    let ses = relay.session(p).await?;
+    for attempt in 0..3 {
+        let epoch = if p.dm_peer.is_some() {
+            None
+        } else {
+            relay.text_epoch(&ses, None).await?
+        };
+        ensure!(
+            !relay.managed() || epoch.is_some(),
+            "managed group has no active room key; ask its owner to admit members"
+        );
+        let (id, message) = if let Some(epoch) = epoch {
+            let msg = group_text::GroupText::encrypt(p, &epoch, data)?;
+            (msg.id.clone(), serde_json::to_value(msg)?)
+        } else {
+            let roster = relay.members(p, &ses).await?;
+            let msg = Message::encrypt(p, &roster, data)?;
+            (msg.id.clone(), serde_json::to_value(msg)?)
+        };
+        let resp = relay
+            .http
+            .post(relay.endpoint("/v1/messages")?)
+            .timeout(Duration::from_secs(15))
+            .bearer_auth(&ses.token)
+            .json(&message)
+            .send()
+            .await?;
+        if resp.status() == reqwest::StatusCode::CONFLICT && attempt < 2 {
+            continue;
+        }
+        let posted: Posted = decode(resp).await?;
+        return Ok(serde_json::json!({"cursor":posted.cursor,"message_id":id}));
+    }
+    unreachable!()
+}
+
 async fn stream(
     relay: &Relay,
     p: &Profile,
     selected_room: Option<&str>,
     mut cursor: i64,
     limit: Option<usize>,
+    output: Option<&tokio::sync::mpsc::Sender<serde_json::Value>>,
 ) -> Result<()> {
+    let emit = |value: serde_json::Value| async move {
+        match output {
+            Some(tx) => tx
+                .send(value)
+                .await
+                .map_err(|_| anyhow::anyhow!("listener disconnected")),
+            None => print_json(&value),
+        }
+    };
     ensure!(cursor >= 0, "cursor must be nonnegative");
     let room = p.room()?;
     if let Some(selected) = selected_room {
@@ -419,9 +472,9 @@ async fn stream(
                                 );
                             }
                             if let Some(plaintext) = entry.message.decrypt(p, &entry.sender)? {
-                                print_json(
-                                    &serde_json::json!({"cursor":entry.cursor,"room":room,"message_id":entry.message.id,"sender":entry.sender.id,"name":entry.sender.label,"text":plaintext}),
-                                )?;
+                                emit(
+                                    serde_json::json!({"cursor":entry.cursor,"room":room,"message_id":entry.message.id,"sender":entry.sender.id,"name":entry.sender.label,"text":plaintext}),
+                                ).await?;
                                 count += 1;
                                 if limit.is_some_and(|n| count >= n) {
                                     return Ok(());
@@ -461,9 +514,9 @@ async fn stream(
                                 epochs.insert(n, epoch);
                             }
                             let plaintext = entry.group.decrypt(p, &epochs[&n], &entry.sender)?;
-                            print_json(
-                                &serde_json::json!({"cursor":entry.cursor,"room":room,"message_id":entry.group.id,"sender":entry.sender.id,"name":entry.sender.label,"text":plaintext}),
-                            )?;
+                            emit(
+                                serde_json::json!({"cursor":entry.cursor,"room":room,"message_id":entry.group.id,"sender":entry.sender.id,"name":entry.sender.label,"text":plaintext}),
+                            ).await?;
                             count += 1;
                             if limit.is_some_and(|n| count >= n) {
                                 return Ok(());
@@ -481,9 +534,9 @@ async fn stream(
                             if notice.cursor <= cursor {
                                 continue;
                             }
-                            print_json(
-                                &serde_json::json!({"type":"attachment","cursor":notice.cursor,"room":room,"attachment_id":notice.attachment,"epoch":notice.epoch,"sender":notice.sender}),
-                            )?;
+                            emit(
+                                serde_json::json!({"type":"attachment","cursor":notice.cursor,"room":room,"attachment_id":notice.attachment,"epoch":notice.epoch,"sender":notice.sender}),
+                            ).await?;
                             count += 1;
                             if limit.is_some_and(|n| count >= n) {
                                 return Ok(());
@@ -529,6 +582,7 @@ async fn main() -> Result<()> {
             || matches!(
                 &cli.action,
                 Action::Join { .. }
+                    | Action::Chat { .. }
                     | Action::Send { .. }
                     | Action::Listen { .. }
                     | Action::EpochCandidates { .. }
@@ -585,6 +639,7 @@ async fn main() -> Result<()> {
             })?;
             print_json(&serde_json::json!({"room":p.room()?,"member":p.id()?}))
         }
+        Action::Chat { profile: path } => chat::serve(room_relay()?, profile(&path)?).await,
         Action::Send {
             profile: path,
             room,
@@ -602,40 +657,7 @@ async fn main() -> Result<()> {
                 .read_to_end(&mut data)?;
             std::str::from_utf8(&data).context("message must be UTF-8")?;
             let relay = room_relay()?;
-            let ses = relay.session(&p).await?;
-            for attempt in 0..3 {
-                let epoch = if p.dm_peer.is_some() {
-                    None
-                } else {
-                    relay.text_epoch(&ses, None).await?
-                };
-                ensure!(
-                    !relay.managed() || epoch.is_some(),
-                    "managed group has no active room key; ask its owner to admit members"
-                );
-                let (id, message) = if let Some(epoch) = epoch {
-                    let msg = group_text::GroupText::encrypt(&p, &epoch, &data)?;
-                    (msg.id.clone(), serde_json::to_value(msg)?)
-                } else {
-                    let roster = relay.members(&p, &ses).await?;
-                    let msg = Message::encrypt(&p, &roster, &data)?;
-                    (msg.id.clone(), serde_json::to_value(msg)?)
-                };
-                let resp = relay
-                    .http
-                    .post(relay.endpoint("/v1/messages")?)
-                    .timeout(Duration::from_secs(15))
-                    .bearer_auth(&ses.token)
-                    .json(&message)
-                    .send()
-                    .await?;
-                if resp.status() == reqwest::StatusCode::CONFLICT && attempt < 2 {
-                    continue;
-                }
-                let posted: Posted = decode(resp).await?;
-                return print_json(&serde_json::json!({"cursor":posted.cursor,"message_id":id}));
-            }
-            unreachable!()
+            print_json(&send_text(&relay, &p, &data).await?)
         }
         Action::Listen {
             profile: path,
@@ -649,6 +671,7 @@ async fn main() -> Result<()> {
                 room.as_deref(),
                 after,
                 limit,
+                None,
             )
             .await
         }
