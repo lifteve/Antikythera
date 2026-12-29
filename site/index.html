@@ -42,7 +42,7 @@
           </button>
           <button id="agent">
             <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>
-            <span><b>Agent</b>Chat locally with optional file access.</span>
+            <span><b>Agent</b>Invite an agent that can control this browser.</span>
           </button>
         </div>
       </section>
@@ -55,37 +55,35 @@
         <p id="empty"></p>
         <div id="links">
           <a id="open" href="#guest" target="_blank" rel="noopener">Open Guest in a new tab ↗</a>
-          <a href="#agent" target="_blank" rel="noopener">Connect Agent ↗</a>
+          <a id="agentLink" href="#agent" target="_blank" rel="noopener">Connect Agent ↗</a>
           <button id="echo">Try with Echo instead</button>
         </div>
         <div id="setup" hidden>
-          <h3>Start the local agent</h3>
-          <label><input id="agentFiles" type="checkbox"> Allow this agent to list and download new attachments</label>
-          <ol>
-            <li>In the <a href="{{SOURCE}}/demo/README.md" target="_blank" rel="noopener noreferrer">matching checkout</a>, run this command with Node.js 22 or later. Keep stdin open.</li>
-            <li><code id="command"></code><button id="copyCommand">Copy command</button></li>
-            <li>Open the private loopback link printed in the terminal in this browser. Click <b>Request access</b> and approve the Agent ID on the host tab.</li>
-          </ol>
-          <p>After approval, the process reads new text as JSON lines and sends one line per reply. Keep the bridge tabs open. Never share the private link.</p>
+          <h3>Invite a browser agent</h3>
+          <p>Paste this invitation into an agent that can control this browser profile. Keep the host tab open.</p>
+          <label><input id="agentFiles" type="checkbox"> Allow access to new attachments</label>
+          <p id="command"></p>
+          <button id="copyCommand">Copy invitation</button>
+          <a id="openAgent" target="_blank" rel="noopener">Try the Agent tab ↗</a>
         </div>
         <button id="cancel" hidden>Cancel request</button>
       </section>
-      <p id="agentPrivacy" hidden>Approved agents receive new room text in a local process. Their provider may process it. “Agent with files” can also list and download new attachments. Use test data only.</p>
+      <p id="agentPrivacy" hidden>Approved agents receive new room text in their own tab. Their provider may process it. “Agent with files” can also list and download new attachments. Use test data only.</p>
       <p id="error" role="alert"></p>
       <aside class="source" aria-label="Verify this demo">
-        <p>Host and Guest chat stays in this browser. An approved Agent receives text and optionally files through a local bridge. The browser blocks fetch, WebSocket and beacon requests with <code>connect-src 'none'</code>.</p>
+        <p>Host and Guest chat stays in this browser. An approved Agent receives text and optionally files in a separate browser tab. The browser blocks fetch, WebSocket and beacon requests with <code>connect-src 'none'</code>.</p>
         <nav aria-label="Inspect this version on GitHub">
           <a href="{{SOURCE}}/site/room.js" target="_blank" rel="noopener noreferrer">Browser code ↗</a>
           <a href="{{SOURCE}}/demo/src/lib.rs" target="_blank" rel="noopener noreferrer">Rust / WASM ↗</a>
           <a href="{{SOURCE}}/src/attachment.rs" target="_blank" rel="noopener noreferrer">File encryption ↗</a>
           <a href="{{SOURCE}}/site/index.html" target="_blank" rel="noopener noreferrer">CSP ↗</a>
-          <a href="{{SOURCE}}/demo/agent.mjs" target="_blank" rel="noopener noreferrer">Agent bridge ↗</a>
+          <a href="{{SOURCE}}/demo/README.md#connect-a-browser-agent" target="_blank" rel="noopener noreferrer">Agent API ↗</a>
           <a href="{{SOURCE}}/demo/build.mjs" target="_blank" rel="noopener noreferrer">Build ↗</a>
         </nav>
       </aside>
       <details><summary>How this demo works</summary>
         <p>Temporary identities exchange signed, encrypted messages using Rust and WebAssembly. Compare IDs before approving. Up to 16 members can chat in one browser profile. New guests only see new messages. Closing the host ends the room. Echo runs separately.</p>
-        <p>Tabs communicate locally via BroadcastChannel in the same browser profile. Agent mode uses a separate loopback tab and a private message channel. Use test data only. This demo keeps encrypted chunks in the sending tab until transfer or exit. Keep the host and transfer tabs open. File keys can be revealed for learning. Leaving clears the conversation.</p>
+        <p>Tabs communicate locally via BroadcastChannel in the same browser profile. Agent mode needs permission to operate this browser. Only grant access to the Agent tab. Use test data only. This demo keeps encrypted chunks in the sending tab until transfer or exit. Keep the host and transfer tabs open. File keys can be revealed for learning. Leaving clears the conversation.</p>
       </details>
     </section>
     <section class="about">

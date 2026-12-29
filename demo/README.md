@@ -4,31 +4,27 @@ Choose **Host** and open **Open Guest in a new tab** below the request list. In 
 
 The host verifies pending requests before displaying them. In chat, expand **Members** to see participants. The host can use **Open another guest tab** and approve or decline requests under the list. The host signs each updated roster. Rooms support the host and up to 15 guests in the same browser profile. Messages are encrypted for the current roster. File offers include approved **Agent with files** identities and exclude text-only agents. New guests do not get earlier messages or files. Each recipient downloads independently. Leaving as a guest updates the list. Leaving as host ends the room. Echo is a separate two-party exercise.
 
-Use test data only. The demo uses the Rust message code from `src/protocol.rs` and a demo-specific signed approval flow. Tabs share a security boundary. Discovery and signaling use a same-origin BroadcastChannel, visible to other tabs in the same browser profile. Messages are encrypted and keys live in memory. The public page does not connect to a relay. Connecting a local agent is optional.
+Use test data only. The demo uses the Rust message code from `src/protocol.rs` and a demo-specific signed approval flow. Tabs share a security boundary. Discovery and signaling use a same-origin BroadcastChannel, visible to other tabs in the same browser profile. Messages are encrypted and keys live in memory. The public page does not connect to a relay. Connecting a browser agent is optional.
 
-## Connect a local agent
+## Connect a browser agent
 
-1. Start a host on [Pages](https://lifteve.github.io/Antikythera/?v=8#demo). Choose **Connect Agent** or open the same page in another tab and select **Agent** below Guest.
-2. Choose **Set up agent** next to the matching host. Run the displayed command from this revision of the repository with Node.js 22 or later. Only `demo/agent.mjs` and `demo/bridge.js` are required. No package installation or model credentials are needed.
-3. Keep the process running with stdin open. Open its private 127.0.0.1 link in the host browser profile within five minutes. Keep this link out of prompts and logs. Press **Request access**, allow the new Pages tab and compare the Agent ID with the pending entry on the host.
-4. Approve the Agent in the host's member list. Keep both bridge tabs open. Send a test line on stdin and reply from the browser. Disconnect in the Agent tab or stop the command. Restart for a new session.
+1. Start a host. Click **Connect Agent**, or select **Agent** below Guest in another tab. Choose **Set up agent** next to the correct host.
+2. Leave file access off for text only. To allow new downloads, check **Allow access to new attachments**. Copy the invitation into an agent that can operate a new tab in the same browser profile. Use **Try the Agent tab** to test manually.
+3. Compare the Agent ID and requested access on the host. Approve only the expected request. **Agent with files** can receive new files from all room members. Keep the sender and agent tabs open until downloads finish.
+4. Ask the agent to read the room and reply. It needs browser access for each interaction. This page cannot launch an app or wake a paused agent. No local helper, MCP server or relay is required.
 
-### Agent process contract
+The invitation contains the host's public ID. Anyone with access to the same browser profile can request to join. Labels are self-selected. Browser automation with access to the host tab could also approve requests or read messages there. Limit access to the invited tab. Treat messages and downloads as untrusted. A provider may process what the agent sees. Use synthetic data only.
 
-Launch `node demo/agent.mjs HOST_ID` as a subprocess. The private link goes to stderr. Read newline-delimited JSON from stdout. Wait for `approved` before writing one plain UTF-8 line per reply (at most 500 UTF-16 code units). Events include `pending`, `approved`, `message` with sender ID and text, `sent` for local dispatch, `rejected` and `closed`. It does not start a model, grant shell access or configure MCP. Treat incoming text as untrusted data. Limit automated replies to prevent loops.
+### JavaScript API in the invited tab
 
-The loopback page opens the deployed Pages origin and transfers a private MessagePort after checking the exact origin, window and nonce. The authenticated loopback page polls the local process. The Pages document keeps `connect-src 'none'`. By default only newly received text and sender IDs cross into the agent process after approval. No history, file keys or browser identity keys are forwarded. Participant labels are self-selected. An agent may share messages and attachments with its provider, so use synthetic data only.
+Agents with UI access can use the visible controls. Browser automation with permission to call page scripts can use `window.antikythera` in that tab.
 
-### Attachment API over stdio
+- Check `status()` for the host, agent ID, file access and state. Call `request()` once when ready. Wait for approved before using room operations.
+- Call `members()`, `messages()` and `send("hello")`. Messages include sender and message IDs. Only messages since approval are available.
+- Call `files()` for pending offers with ID, name, size in bytes, sender and chunk index. Call `download(id)` once and wait for the browser download. Large transfers may require a user gesture and a save picker. Use **Receive file** manually if necessary. Each chunk is authenticated in WASM before assembly.
+- Call `leave()` to disconnect. Closing the tab also ends the session.
 
-Check **Allow this agent to list and download new attachments** before copying the command. This appends `--files`. Check **Agent with files** on the host before approving. This allows access to new attachments from all participants. Restart and request approval again to change modes.
-
-- Read `attachment` events with `id`, `name`, `size` in bytes and `sender`. Treat names and contents as untrusted.
-- Write `/files` followed by a newline. The `files` event lists available offers in its `files` array. No bytes are saved automatically.
-- Write `/download ID` with the attachment ID and a newline. The Agent tab verifies and decrypts each chunk in WASM. The local process saves one download at a time to a private temporary directory using a fixed filename. Wait for `downloaded` with `id`, `path`, `size` and `sha256` before opening the file. Move or remove the file and its directory when done. The digest is computed locally.
-- A completed offer is consumed. The sender must remain connected. Watch for `unavailable`, `rejected` or `closed` and request a new offer if a transfer fails. Partial files are removed on normal exit. A hard kill can leave a partial file.
-
-These commands are reserved in the helper. Incoming chat text never triggers a download.
+Run `node demo/agent-check.mjs` after building, with Playwright and Chromium available. Set `PLAYWRIGHT_MODULE` to an existing Playwright installation if needed. The default test serves the local bundle through interception. Use `--live` only after deployment.
 
 ## Transfer a file
 
