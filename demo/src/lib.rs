@@ -1,4 +1,4 @@
-//! Browser-only two-party demo. A fresh instance owns each participant's keys.
+//! Browser-only group demo. A fresh instance owns each participant's keys.
 #[allow(dead_code)]
 #[path = "../../src/protocol.rs"]
 mod protocol;
@@ -25,7 +25,9 @@ getrandom::register_custom_getrandom!(random);
 #[derive(Default)]
 struct Room {
     me: Option<Profile>,
-    peer: Option<Member>,
+    pending: Option<Member>,
+    members: Vec<Member>,
+    revision: u32,
     owner: bool,
     active: bool,
     seen: HashSet<String>,
@@ -48,6 +50,7 @@ impl Room {
             ensure!(self.me.is_none());
             let me = Profile::new(new_invite(), "Host".into())?;
             let offer = json!({"invite": me.witness, "member": me.member()?});
+            self.members.push(me.member()?);
             self.me = Some(me);
             self.owner = true;
             return Ok(offer);
@@ -64,40 +67,59 @@ impl Room {
             let sig = me.sign(&pairing("request", &me.room()?, &owner.id)?)?;
             let request = json!({"member": me.member()?, "sig": sig});
             self.me = Some(me);
-            self.peer = Some(owner);
+            self.members.push(owner);
             return Ok(request);
         }
         let me = self.me.as_ref().context("closed")?;
         let room = me.room()?;
         if matches!(op, "inspect" | "request") {
-            ensure!(self.owner && self.peer.is_none());
+            ensure!(self.owner && self.pending.is_none());
             let peer: Member = serde_json::from_value(v["member"].clone())?;
             peer.verify(&room)?;
-            ensure!(peer.id != me.id()?);
+            ensure!(!self.members.iter().any(|m| m.id == peer.id));
             peer.verify_sig(
                 &pairing("request", &room, &me.id()?)?,
                 v["sig"].as_str().context("signature")?,
             )?;
             let identity = json!({"name": peer.label, "id": peer.id});
             if op == "request" {
-                self.peer = Some(peer);
+                ensure!(self.members.len() < protocol::MAX_MEMBERS);
+                self.pending = Some(peer);
             }
             return Ok(identity);
         }
-        let peer = self.peer.as_ref().context("no peer")?;
         match op {
-            "approve" if self.owner && !self.active => {
-                let sig = me.sign(&pairing("approve", &room, &peer.id)?)?;
-                self.active = true;
-                Ok(json!({"sig":sig,"id":peer.id}))
+            "approve" | "remove" if self.owner => {
+                if op == "approve" {
+                    self.members.push(self.pending.take().context("no request")?);
+                } else {
+                    let index = self.members.iter().position(|m| v["id"] == m.id)
+                        .context("unknown member")?;
+                    ensure!(index > 0);
+                    self.members.remove(index);
+                }
+                self.active = self.members.len() > 1;
+                self.revision += 1;
+                let data = serde_json::to_vec(&("pages/roster/1", room, self.revision, &self.members))?;
+                Ok(json!({"members":self.members,"revision":self.revision,"sig":me.sign(&data)?}))
             }
-            "accept" if !self.owner && !self.active => {
-                ensure!(v["id"] == me.id()?);
-                peer.verify_sig(
-                    &pairing("approve", &room, &me.id()?)?,
-                    v["sig"].as_str().context("signature")?,
-                )?;
+            "accept" if !self.owner => {
+                let revision: u32 = serde_json::from_value(v["revision"].clone())?;
+                let list: Vec<Member> = serde_json::from_value(v["members"].clone())?;
+                ensure!(revision > self.revision && (2..=protocol::MAX_MEMBERS).contains(&list.len()));
+                let owner = self.members.first().context("missing owner")?;
+                ensure!(list[0].id == owner.id);
+                let data = serde_json::to_vec(&("pages/roster/1", &room, revision, &list))?;
+                owner.verify_sig(&data, v["sig"].as_str().context("signature")?)?;
+                let mut ids = HashSet::new();
+                for member in &list {
+                    member.verify(&room)?;
+                    ensure!(ids.insert(member.id.clone()));
+                }
+                ensure!(ids.contains(&me.id()?));
+                self.members = list;
                 self.active = true;
+                self.revision = revision;
                 Ok(Value::Null)
             }
             "send_file" if self.active => {
@@ -114,9 +136,12 @@ impl Room {
                 };
                 plan.validate()?;
                 let metadata = json!(["file", name, plan, hex::encode(key)]);
+                let recipients: Vec<_> = self.members.iter()
+                    .filter(|m| m.label != "Agent").cloned().collect();
+                ensure!(recipients.len() >= 2);
                 let message = Message::encrypt(
                     me,
-                    &[me.member()?, peer.clone()],
+                    &recipients,
                     &serde_json::to_vec(&metadata)?,
                 )?;
                 self.transfers.insert(message.id.clone(), Transfer {
@@ -144,13 +169,15 @@ impl Room {
                 let text = v["text"].as_str().context("text")?;
                 Ok(serde_json::to_value(Message::encrypt(
                     me,
-                    &[me.member()?, peer.clone()],
+                    &self.members,
                     &serde_json::to_vec(&("text", text))?,
                 )?)?)
             }
             "receive" | "receive_file" if self.active => {
                 let msg: Message = serde_json::from_value(v["message"].clone())?;
                 ensure!(!self.seen.contains(&msg.id) && self.seen.len() < 256);
+                let peer = self.members.iter().find(|m| m.id == msg.sender).context("sender not admitted")?;
+                ensure!(peer.id != me.id()?);
                 let text = msg
                     .decrypt(me, peer)?
                     .context("not addressed to this profile")?;
@@ -215,7 +242,7 @@ pub extern "C" fn file_buffer(size: usize) -> *mut u8 {
 thread_local! {
     static FILE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static ROOM: RefCell<Room> = RefCell::new(Room::default());
-    static BUFFER: RefCell<[u8; 65536]> = const { RefCell::new([0; 65536]) };
+    static BUFFER: RefCell<[u8; 196608]> = const { RefCell::new([0; 196608]) };
 }
 
 // A single synchronous call consumes and overwrites the shared JSON buffer.

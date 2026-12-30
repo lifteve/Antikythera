@@ -30,15 +30,19 @@
       <noscript>Enable JavaScript to try the room demo.</noscript>
       <section id="choose">
         <h2>Try a room in your browser</h2>
-        <p>Start with Host, then open a guest tab in the same browser. Send messages and files up to 1,000 MiB without leaving your browser.</p>
+        <p>Start with Host, then open guest tabs in the same browser. Send messages and files up to 1,000 MiB without leaving your browser.</p>
         <div class="roles">
           <button id="host">
             <svg viewBox="0 0 24 24"><path d="M3 21h18M6 21V3h12v18M14 12h1"/></svg>
-            <span><b>Host</b>Create a room and approve a guest.</span>
+            <span><b>Host</b>Create a room and approve guests.</span>
           </button>
           <button id="guest">
             <svg viewBox="0 0 24 24"><path d="M13 3h7v18h-7M3 12h12M10 7l5 5-5 5"/></svg>
             <span><b>Guest</b>Find a host and request access.</span>
+          </button>
+          <button id="agent">
+            <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>
+            <span><b>Agent</b>Invite an agent that can control this browser.</span>
           </button>
         </div>
       </section>
@@ -46,29 +50,42 @@
         <button id="back">← Change role</button>
         <h2 id="title" tabindex="-1"></h2>
         <p id="status" role="status"></p>
+        <button id="resume" hidden class="primary">Return to chat</button>
         <h3 id="heading"></h3>
         <ul id="list" aria-live="polite"></ul>
         <p id="empty"></p>
         <div id="links">
-          <a id="open" href="#guest" target="_blank" rel="noopener">Open Guest in a new tab ↗</a>
-          <button id="echo">Try with Echo instead</button>
+          <a id="open" href="#guest" target="_blank" rel="noopener">Open Guest ↗</a>
+          <button id="agentLink" class="primary">Connect Agent</button>
+        </div>
+        <div id="setup" hidden>
+          <h3>Invite a browser agent</h3>
+          <p>Paste this invitation into an agent that can control this browser profile. Keep the host tab open.</p>
+          <label><input id="agentFiles" type="checkbox"> Allow access to new attachments</label>
+          <p id="copyStatus" role="status"></p>
+          <p id="command"></p>
+          <button id="copyCommand">Copy invitation</button>
+          <button id="hideSetup">Close</button>
+          <a id="openAgent" target="_blank" rel="noopener">Try the Agent tab ↗</a>
         </div>
         <button id="cancel" hidden>Cancel request</button>
       </section>
+      <p id="agentPrivacy" hidden>Approved agents receive new room text in their own tab. Their provider may process it. “Agent with files” can also list and download new attachments. Use test data only.</p>
       <p id="error" role="alert"></p>
       <aside class="source" aria-label="Verify this demo">
-        <p>Messages and files stay in this browser. The browser blocks fetch, WebSocket and beacon requests with <code>connect-src 'none'</code>.</p>
+        <p>Host and Guest chat stays in this browser. An approved Agent receives text and optionally files in a separate browser tab. The browser blocks fetch, WebSocket and beacon requests with <code>connect-src 'none'</code>.</p>
         <nav aria-label="Inspect this version on GitHub">
           <a href="{{SOURCE}}/site/room.js" target="_blank" rel="noopener noreferrer">Browser code ↗</a>
           <a href="{{SOURCE}}/demo/src/lib.rs" target="_blank" rel="noopener noreferrer">Rust / WASM ↗</a>
           <a href="{{SOURCE}}/src/attachment.rs" target="_blank" rel="noopener noreferrer">File encryption ↗</a>
           <a href="{{SOURCE}}/site/index.html" target="_blank" rel="noopener noreferrer">CSP ↗</a>
+          <a href="{{SOURCE}}/demo/README.md#connect-a-browser-agent" target="_blank" rel="noopener noreferrer">Agent API ↗</a>
           <a href="{{SOURCE}}/demo/build.mjs" target="_blank" rel="noopener noreferrer">Build ↗</a>
         </nav>
       </aside>
       <details><summary>How this demo works</summary>
-        <p>Two temporary identities exchange signed, encrypted messages using Rust and WebAssembly. Compare the IDs in both tabs before approving. Each room accepts one guest.</p>
-        <p>Tabs communicate locally via BroadcastChannel in the same browser profile. No server or CLI is connected. Use test data only. This demo keeps encrypted chunks in the sending tab until transfer or exit. Keep both tabs open. File keys can be revealed for learning. Leaving clears the conversation.</p>
+        <p>Temporary identities exchange signed, encrypted messages using Rust and WebAssembly. Compare IDs before approving. Up to 16 members can chat in one browser profile. New guests only see new messages. Closing or reloading the host tab deletes the room for everyone.</p>
+        <p>Tabs communicate locally via BroadcastChannel in the same browser profile. Agent mode needs permission to operate this browser. Only grant access to the Agent tab. Use test data only. This demo keeps encrypted chunks in the sending tab until transfer or exit. Keep the host and transfer tabs open. File keys can be revealed for learning. Leaving clears the conversation.</p>
       </details>
     </section>
     <section class="about">
@@ -89,13 +106,20 @@
   <dialog id="chat" aria-labelledby="peer">
     <div class="bar">
       <span id="avatar"></span>
-      <div><b id="peer"></b><small>Encrypted chat</small></div>
+      <div><b id="peer"></b><small id="self"></small></div>
+      <button id="minimize" hidden>Lobby</button>
       <button id="leave">Leave</button>
     </div>
+    <details id="roster" open>
+      <summary id="count">Members</summary>
+      <div id="participants"></div>
+      <div id="requests"></div>
+      <div id="offline"></div>
+      <small id="hostNotice" hidden>Closing or reloading this tab deletes the room for everyone.</small>
+      <small id="agentNotice" hidden>Agents receive new room text. Their providers may process it. “Agent with files” can download new attachments.</small>
+    </details>
     <div id="log" role="log" aria-label="Messages" tabindex="0"></div>
-    <details id="inspect" hidden><summary>Last encrypted message</summary><pre id="payload"></pre></details>
     <div id="warning" role="alert"></div>
-    <button id="sample" type="button">Attach a sample file · 21 MiB / 3 chunks</button>
     <div id="selection" hidden><span id="filename"></span><button id="clear">Remove</button></div>
     <form id="compose">
       <input type="file" id="file" hidden>
@@ -114,7 +138,7 @@
       <small class="counter"></small>
       <details class="key-info">
         <summary>File key · SHA-256 <code></code></summary>
-        <small>Compare this fingerprint in both tabs. Each file has a fresh key.</small>
+        <small>Compare this fingerprint across tabs. Each file has a fresh key.</small>
         <code class="digest"></code>
         <small>This key can decrypt the file. Keep it off screen shares.</small>
         <button type="button" aria-expanded="false">Show demo key</button>

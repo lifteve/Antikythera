@@ -83,3 +83,52 @@ assert.deepEqual(guest.chunk(id, 1, end), Uint8Array.of(42));
 assert.throws(() => guest.chunk(id, 1, end));
 assert.equal(guest("demo_key", {id}), key);
 console.log("PASS: file access, bounds, encrypted metadata, tampering and ordered chunks");
+
+host("request", other);
+const group = host("approve");
+assert.throws(() => guest("accept", {...group, members:group.members.slice(0,2)}));
+guest("accept", group);
+stranger("accept", group);
+assert.throws(() => stranger("receive", {message}));
+const shared = guest("send", {text});
+assert.equal(host("receive", {message:shared}), text);
+assert.equal(stranger("receive", {message:shared}), text);
+const removed = host("remove", {id:other.member.id});
+guest("accept", removed);
+assert.throws(() => guest("accept", group));
+assert.throws(() => stranger("accept", removed));
+assert.throws(() => stranger("receive", {message:guest("send", {text})}));
+assert.throws(() => guest("receive", {message:stranger("send", {text})}));
+console.log("PASS: signed roster, group delivery, no prior history, stale roster and removed peer rejection");
+
+const full = client();
+const invitation = full("create");
+const guests = [];
+let roster;
+for (let i = 0; i < 15; i++) {
+  const member = client();
+  guests.push(member);
+  full("request", member("join", {offer:invitation, name:"Guest"}));
+  roster = full("approve");
+}
+const extra = client()("join", {offer:invitation, name:"Guest"});
+assert.throws(() => full("request", extra));
+for (const member of guests) member("accept", roster);
+const longText = "x".repeat(4000);
+const broadcast = full("send", {text:longText});
+for (const member of guests) assert.equal(member("receive", {message:broadcast}), longText);
+console.log("PASS: 16 members, long group message, rejected 17th member");
+
+const agent = client();
+host("request", agent("join", {offer, name:"Agent"}));
+assert.throws(() => agent("send",{text}));
+const withAgent = host("approve");
+guest("accept", withAgent);
+agent("accept", withAgent);
+const note = host("send",{text});
+assert.equal(agent("receive",{message:note}),text);
+const noFiles = host("send_file", file);
+assert.throws(() => agent("receive_file",{message:noFiles}));
+assert.deepEqual(guest("receive_file",{message:noFiles}),file);
+assert.throws(() => agent("send_file",file));
+console.log("PASS: agent admission, text and file exclusion");
