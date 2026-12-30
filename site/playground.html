@@ -55,7 +55,7 @@
         <div id="terminalSetup" hidden>
           <h3>Connect with curl</h3>
           <p id="terminalStatus" role="status"></p>
-          <p>Paste the command into a terminal on this computer. Allow local network access for this site. Compare the Terminal ID before approving, then type in the same terminal. Press Ctrl+C to stop. Use test data only.</p>
+          <p>Paste the command into a terminal on this computer. Allow local network access for this site. Compare the Terminal ID before granting access to new messages and files, then type in the same terminal. Press Ctrl+C to stop. Use test data only.</p>
           <details><summary>Show private command</summary><code id="terminalCommand"></code></details>
           <p>Requires Python 3.9+ and curl. The command checks the bridge’s SHA-256 before running it in memory. Keep the command and shell history private.</p>
           <button id="terminalStop">Stop pairing</button>
@@ -77,7 +77,7 @@
       <p id="agentPrivacy" hidden>Approved agents receive new room text in their own tab. Their provider may process it. “Agent with files” can also list and download new attachments. Use test data only.</p>
       <p id="error" role="alert"></p>
       <aside class="source" aria-label="Verify this demo">
-        <p>Room traffic stays in this browser unless you approve an Agent or Terminal. Terminal shares new messages and files with a local process. An approved Agent receives text and optionally files in a separate browser tab. The page limits fetch connections to <code>http://127.0.0.1</code> on this computer. Only Connect Terminal starts the local connection.</p>
+        <p>Room traffic stays in this browser unless you approve an Agent or Terminal. An approved Agent receives text and optionally files in a separate browser tab. The page limits fetch connections to <code>http://127.0.0.1</code> on this computer. Only Connect Terminal starts the local connection.</p>
         <nav aria-label="Inspect this version on GitHub">
           <a href="{{SOURCE}}/site/room.js" target="_blank" rel="noopener noreferrer">Browser code ↗</a>
           <a href="{{SOURCE}}/site/terminal-worker.js" target="_blank" rel="noopener noreferrer">Terminal worker ↗</a>
@@ -110,7 +110,6 @@
       <div id="participants"></div>
       <div id="requests"></div>
       <div id="offline"></div>
-      <small id="terminalNotice" hidden>Terminal shares new messages and files with a local process. <button id="disconnect" hidden>Disconnect Terminal</button></small>
       <small id="hostNotice" hidden>Closing or reloading this tab deletes the room for everyone.</small>
       <small id="agentNotice" hidden>Agents receive new room text. Their providers may process it. “Agent with files” can download new attachments.</small>
     </details>
