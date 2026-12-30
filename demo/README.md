@@ -30,9 +30,10 @@ Run `node demo/agent-check.mjs` after building, with Playwright and Chromium ava
 
 Use a trusted computer with Python 3.9+ and curl. No pip packages, extension or deployed relay are required. These examples use a POSIX terminal.
 
-1. Choose **Host → Connect Terminal**. Review and download `terminal.py`, then run the displayed command from its folder. It contains the public host ID. For a local preview served on `http://127.0.0.1:PORT/`, the command adds a loopback-only preview port.
-2. Open the private link printed by Python in the same browser profile as the host. Keep the bridge tab open. Click **Open room tab** and **Request access**. Compare the Terminal ID with the pending entry before approving it on the host.
-3. Leave Python running. Copy the printed `export` line into two other terminals. In one, subscribe before sending messages. In the other, send text or exchange synthetic files.
+1. Choose **Host → Connect Terminal**. Allow local network access for this site if prompted. If access is blocked, check site permissions and start a new pairing.
+2. Inspect the command and linked source before pasting into a POSIX shell on this computer. The command downloads the Python helper from the exact GitHub revision shown on the page, verifies its SHA-256 and runs it in memory. A loopback preview downloads from its own local server. The download does not include room data or pairing credentials.
+3. Run the command within two minutes. Compare the printed Terminal ID with the pending request and approve it on Host. Type a message and press Enter in that same terminal. Incoming text and file names appear there. No second browser tab is needed.
+4. For HTTP or live SSE, leave the helper running and copy the printed `export` line into another shell. Subscribe before sending messages. Use a separate shell for concurrent sends.
 
 ```console
 curl -N -K "$AK" "$ROOM/events"
@@ -48,11 +49,11 @@ curl -f -K "$AK" --no-clobber -o received.bin "$ROOM/files/FILE_ID"
 
 Replace `FILE_ID` with an incoming offer ID. Use curl 7.83+ for `--no-clobber`. SSE delivers live JSON message and file notifications without history. Messages are UTF-8 (500 UTF-16 code units maximum). File names must be URL-encoded. The bridge buffers up to 16 MiB per file in each direction. A successful upload announces the offer. Recipients still need to accept it. A download consumes the offer. Keep the sending tab open. Run one command at a time alongside SSE. A timeout can leave the outcome unknown. Check the room before retrying.
 
-**Trust boundary.** The browser terminal tab is a room member using the same WASM and signed roster as other participants. It exchanges plaintext with the local tab over a MessageChannel after checking the opener and origin. The local tab makes same-origin HTTP requests to Python. The Pages document keeps `connect-src 'none'`. The helper only listens on a random IPv4 loopback port. Anyone with the temporary curl configuration can act as this participant. Keep the configuration, link and terminal output private. Use only test data. Treat received content as untrusted.
+**Trust boundary.** One dedicated Web Worker per host runs an independent WASM client with a temporary Terminal identity. It signs its request, verifies the host roster and uses the room’s encrypted BroadcastChannel messages. The host’s own identity and other tabs remain independent. The worker initiates authenticated HTTP requests to the selected random IPv4 loopback port. It waits for the bridge’s pairing proof before submitting the join request. The helper accepts the configured browser origin only, checks Host and uses separate credentials for the worker and curl. The local HTTP hop carries plaintext. Use only synthetic data on a trusted computer. Do not share the command, shell history, clipboard, terminal output or temporary curl configuration. Treat received content as untrusted.
 
-Press Ctrl+C to stop. Closing the host or leaving the terminal room also ends the bridge. An unused bridge expires after five minutes and a disconnected polling tab times out after 90 seconds. A forced process kill can leave a temporary config file. Its random token does not work with a new process.
+Press Ctrl+C or select **Disconnect Terminal** to stop. If the host tab closes, polling stops and the helper exits after about ten seconds. An unpaired helper expires after five minutes. If the port is busy, stop pairing and generate a fresh command. A forced process kill can leave a temporary config file. Its random token does not work with a new process.
 
-After building, run `node demo/terminal-check.mjs` with Playwright and Chromium available. Set `PLAYWRIGHT_MODULE` to an existing module path if needed. The test serves local HTML at the Pages URL through browser request interception and uses real loopback HTTP and curl.
+Run `node demo/terminal-check.mjs` with Playwright and Chromium available. Set `PLAYWRIGHT_MODULE` to an existing module path if needed. The default test serves the built HTML by intercepting the Pages URL, grants local network access in a temporary test context and runs the local helper. Set `PREVIEW_PORT` to exercise the clipboard command against your trusted loopback build. Both paths use real loopback HTTP, curl and SSE.
 
 ## Transfer a file
 
@@ -74,4 +75,4 @@ node demo/build.mjs
 
 Use Node 22 or later for the checks. Build from a clean checkout so the source links match the deployed commit. Serve only `demo/target/pages/` on localhost or HTTPS. Publish its index.html and .nojekyll at the root of the Pages branch. The files in `site/` are build inputs.
 
-The build embeds the WASM, CSS, JS and icon into one HTML document. CSP pins the inline script and styles by SHA-256 and blocks fetch, XHR, WebSocket and beacon requests, including same-origin connections. Open the Network panel and transfer a test file between two tabs to inspect the traffic. Opening a new tab loads the document, and following a GitHub link navigates to GitHub. CSP does not prevent navigation or protect against a compromised page publisher, extensions or other same-origin scripts.
+The build embeds the WASM, CSS, JS and icon into one HTML document. CSP pins the inline script and styles by SHA-256, allows blob workers and restricts fetch to IPv4 loopback. Only **Connect Terminal** starts the worker. The command itself uses curl outside the browser. Open the Network panel and transfer a test file between two tabs to inspect the traffic. Opening a new tab loads the document, and following a GitHub link navigates to GitHub. CSP does not prevent navigation or protect against a compromised page publisher, extensions or other same-origin scripts.
