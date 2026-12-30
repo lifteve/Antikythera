@@ -5,8 +5,8 @@ body {
   font: 1rem/1.55 system-ui, sans-serif;
   --blue: #09659c; --line: #d6dee4; --muted: #536374;
 }
-header, header strong, footer, li, #links { display: flex; align-items: center; gap: 12px }
-header, footer, #links { justify-content: space-between }
+header, header strong, footer, li { display: flex; align-items: center; gap: 12px }
+header, footer { justify-content: space-between }
 header { padding: 16px 5%; border-bottom: 1px solid var(--line); background: white }
 header strong { font-size: 1.125rem; letter-spacing: -.03em }
 main { width: min(740px, 92%); margin: clamp(34px, 7vh, 80px) auto }
@@ -49,23 +49,22 @@ svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width:
 .roles svg { flex-shrink: 0 }
 .roles span { color: var(--muted) }
 .roles b { display: block; color: #172633; font-size: 1.2rem }
-footer, #links, li { flex-wrap: wrap }
+footer, li { flex-wrap: wrap }
 footer { margin-top: 36px; border-top: 1px solid var(--line); padding-top: 12px; font-size: .925rem; align-items: flex-start }
 details[open] { width: 100% }
 #back { margin-bottom: 18px }
 ul { list-style: none; padding: 0; margin: 0 }
 ul:empty { display: none }
-#empty { max-width: none; margin: 0; padding: 28px 16px; text-align: center }
+#demo #empty { max-width: none; margin: 0; padding: 28px 16px; text-align: center }
 li { padding: 14px 18px }
 li strong { margin-right: auto }
-.primary, #open { color: white; background: var(--blue); padding: 10px 16px; border-radius: 8px; text-decoration: none; font-weight: 600 }
-.primary:hover, #open:hover { background: #084975 }
-#links, #cancel { margin-top: 20px }
+.primary { color: white; background: var(--blue); padding: 10px 16px; border-radius: 8px; text-decoration: none; font-weight: 600 }
+.primary:hover { background: #084975 }
+#cancel { margin-top: 20px }
 #error, #warning { color: #9d331e }
 @media (max-width: 480px) {
   .roles button { gap: 10px; padding: 12px }
   li strong { width: 100% }
-  #links { flex-direction: column; align-items: stretch; text-align: center }
 }
 
 .source { margin-top: 20px; font-size: .9rem }

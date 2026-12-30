@@ -110,7 +110,6 @@ form button:hover { background: var(--blue) }
 
 #roster:has(li) #count { color: #9a4600 }
 
-#terminalLink { grid-column: 1 / -1 }
 #terminalSetup a { margin: 0 6px; font-size: .9rem }
 #terminalStatus { font-weight: 600 }
 #terminalCommand { display: block; user-select: all; overflow-wrap: anywhere; padding: 10px; background: #edf3f7 }
@@ -120,8 +119,18 @@ form button:hover { background: var(--blue) }
 #openAgent { display: inline-block; margin: 8px }
 #command { display: block; overflow-wrap: anywhere; padding: 12px; background: #edf3f7 }
 #agentNotice { display: block; margin: 6px 0; color: #7b3700 }
-#links { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; text-align: center }
-#links > * { padding-inline: 4px; font-size: .95rem }
+#links { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 20px }
+#links > * {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 12px 8px; border: 1px solid #bad3e5; border-radius: 10px;
+  background: #f4f9fd; font-size: .95rem; font-weight: 600; text-decoration: none;
+}
+#links span { font-size: 1.25rem; line-height: 1 }
+#links > :hover, #links > :focus-visible { background: #e5f2fd; border-color: var(--blue) }
+@media (max-width: 44rem) {
+  #links { grid-template-columns: 1fr }
+  #links > * { justify-content: start; padding-inline: 16px }
+}
 #setup { margin: 14px 0; user-select: text }
 #command { user-select: all }
 #copyStatus { color: #165b43; font-weight: 600 }
