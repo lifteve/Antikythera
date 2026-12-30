@@ -70,6 +70,9 @@ function stop() {
   const s = session;
   if (!s) return;
   hideKeys();
+  endTerminal(s, "", true);
+  $("terminalSetup").hidden = true;
+  $("terminalLink").setAttribute("aria-expanded","false");
   if (s.bus) {
     if (s.target) post(s.active ? "left" : "cancel", s.target);
     if (s.host) post("offline");
@@ -180,7 +183,7 @@ function enqueue(id, data) {
   const verified = s.me("inspect", data);
   if (verified.id !== id) return;
   const agent = verified.name === "Agent" || verified.name === fileAgent;
-  const label = (agent ? verified.name + " " : "Guest ") + short(id);
+  const label = (verified.name === "Terminal" ? "Terminal " : agent ? verified.name + " " : "Guest ") + short(id);
   row(id, label, [
     ["Approve", () => {
       if (s.people.size >= 16) {
@@ -191,9 +194,14 @@ function enqueue(id, data) {
       const approval = s.me("approve");
       remove(id);
       s.seen.set(id, Date.now());
+      if (s.bridge?.id === id) {
+        $("terminalStatus").textContent = "Connected. Type messages in your terminal.";
+        $("terminalStop").textContent = "Disconnect Terminal";
+      }
       publish(s, approval);
     }],
     ["Decline", () => {
+      if (s.bridge?.id === id) return endTerminal(s, "Terminal request declined.");
       post("declined", id);
       remove(id);
     }]
@@ -205,11 +213,15 @@ function enqueue(id, data) {
 }
 
 function publish(s, roster) {
-  for (const member of roster.members.slice(1)) post("roster", member.id, roster);
+  for (const member of roster.members.slice(1)) {
+    if (member.id === s.bridge?.id) s.bridge.worker.postMessage({roster});
+    else post("roster", member.id, roster);
+  }
   display(s, roster);
 }
 
 function depart(s, id) {
+  if (s.bridge?.id === id) return endTerminal(s,"Terminal disconnected.");
   if (!s.seen.delete(id)) return;
   publish(s, s.me("remove", {id}));
 }
@@ -239,11 +251,13 @@ function memberRow(id, name, state) {
 
 function display(s, roster) {
   const people = new Map();
+  $("terminalNotice").hidden = !roster.members.some(m => m.label === "Terminal");
+  $("disconnect").hidden = !s.bridge?.id;
   s.agents = new Set(roster.members.filter(m => m.label === "Agent" || m.label === fileAgent).map(m => m.id));
   s.textOnly = new Set(roster.members.filter(m => m.label === "Agent").map(m => m.id));
   const nodes = roster.members.map(({id,label}, i) => {
     const name = i === 0 ? "Host " + short(id) :
-      (s.agents.has(id) ? label + " " : "Guest ") + short(id);
+      (s.agents.has(id) || label === "Terminal" ? label + " " : "Guest ") + short(id);
     people.set(id, name);
     s.offline.delete(id);
     const item = memberRow(id, name + (s.id === id ? " (you)" : ""), "Online");
@@ -306,7 +320,7 @@ function route(s, {type, from, to, data}) {
   if (to !== s.id) return;
   if (s.host) {
     if (type === "hello") return post("offer", from, s.offer);
-    if (type === "join") return enqueue(from, data);
+    if (type === "join" && data?.member?.label !== "Terminal") return enqueue(from, data);
     if (type === "cancel" || type === "left") {
       remove(from);
       return depart(s, from);
@@ -767,6 +781,92 @@ function transfer(s, type, data, from) {
   }
 }
 
+function endTerminal(s, reason, leaving = false) {
+  const bridge = s.bridge;
+  if (!bridge) return;
+  s.bridge = null;
+  bridge.worker.postMessage({stop:true});
+  setTimeout(() => bridge.worker.terminate(), 1500);
+  $("terminalCommand").textContent = "";
+  $("terminalStatus").textContent = reason;
+  $("terminalStop").hidden = true;
+  $("disconnect").hidden = true;
+  if (!leaving && bridge.id) {
+    remove(bridge.id);
+    depart(s,bridge.id);
+  }
+}
+
+function terminalCommand(port,secret) {
+  const revision = "{{REVISION}}";
+  const hash = "{{HELPER_HASH}}";
+  const origin = location.origin;
+  const preview = /^http:\/\/127\.0\.0\.1:[0-9]+$/.test(origin);
+  if (!preview && origin !== "https://lifteve.github.io") throw Error("Unsupported origin");
+  const url = preview ? origin + "/terminal.py" :
+    "https://raw.githubusercontent.com/lifteve/Antikythera/" + revision + "/demo/terminal.py";
+  const loader = 'import hashlib,os,subprocess,sys;sys.argv.append(os.environ.pop("AK_PAIR"));src=subprocess.check_output(["curl","-qfsS","--max-time","20","' +
+    url + '"]);hashlib.sha256(src).hexdigest()=="' + hash +
+    '" or sys.exit("Bridge checksum mismatch");exec(src)';
+  return "AK_PAIR='" + origin + " " + port + " " + secret + "' python3 -I -c '" + loader + "'";
+}
+
+$("terminalLink").onclick = async () => {
+  const s = session;
+  if (!s?.host) return;
+  $("terminalSetup").hidden = false;
+  $("setup").hidden = true;
+  $("terminalLink").setAttribute("aria-expanded","true");
+  if (s.bridge) {
+    const current = $("terminalCommand").textContent;
+    if (current) await navigator.clipboard?.writeText(current).catch(()=>{});
+    return;
+  }
+  const port = 49152 + crypto.getRandomValues(new Uint16Array(1))[0] % 16384;
+  const secret = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2,"0")).join("");
+  let command;
+  try {
+    command = terminalCommand(port,secret);
+    const source = "{{TERMINAL_WORKER}}";
+    const url = URL.createObjectURL(new Blob([client.toString(),"\n",source],{type:"text/javascript"}));
+    let worker;
+    try { worker = new Worker(url); } finally { URL.revokeObjectURL(url); }
+    const bridge = s.bridge = {worker};
+    worker.onerror = () => {
+      if (s === session && s.bridge === bridge) endTerminal(s,"Worker unavailable. Check browser permissions.");
+    };
+    worker.onmessage = ({data}) => {
+      if (session !== s || s.bridge !== bridge) return;
+      if (data.reason) return endTerminal(s,data.reason);
+      if (!data.join || bridge.id) return;
+      bridge.id = data.join.member.id;
+      $("terminalCommand").textContent = "";
+      $("terminalStatus").textContent = "Compare Terminal " + short(bridge.id) + " with the ID in your terminal.";
+      enqueue(bridge.id,data.join);
+      if (!s.rows.has(bridge.id)) endTerminal(s,"Request list full.");
+    };
+    $("terminalSetup").querySelector("details").open = false;
+    $("terminalCommand").textContent = command;
+    $("terminalStatus").textContent = "Waiting for your terminal…";
+    $("terminalStop").textContent = "Stop pairing";
+    $("terminalStop").hidden = false;
+    worker.postMessage({port,secret,module:compiled,offer:s.offer});
+  } catch {
+    endTerminal(s,"");
+    $("terminalStatus").textContent = "Terminal requires the Pages demo or a loopback preview with Web Workers.";
+    return;
+  }
+  let message;
+  try {
+    await navigator.clipboard.writeText(command);
+    message = "Command copied. Run it within two minutes.";
+  } catch {
+    message = "Copy the private command below and run it within two minutes.";
+  }
+  if ($("terminalCommand").textContent === command) $("terminalStatus").textContent = message;
+};
+$("disconnect").onclick = $("terminalStop").onclick = () => endTerminal(session,"Terminal stopped.");
+
 function setupAgent(id) {
   const update = () => {
     const url = new URL(location.href);
@@ -801,7 +901,11 @@ async function copyInvitation() {
   if ($("command").textContent === invitation) $("copyStatus").textContent = status;
 }
 $("copyCommand").onclick = copyInvitation;
-$("agentLink").onclick = () => setupAgent(session.id);
+$("agentLink").onclick = () => {
+  $("terminalSetup").hidden = true;
+  $("terminalLink").setAttribute("aria-expanded","false");
+  setupAgent(session.id);
+};
 $("hideSetup").onclick = () => { $("setup").hidden = true; };
 $("agent").onclick = () => start(false, "", true);
 
