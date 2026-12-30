@@ -30,7 +30,7 @@
       <noscript>Enable JavaScript to try the room demo.</noscript>
       <section id="choose">
         <h2>Try a room in your browser</h2>
-        <p>Start with Host, then open guest tabs in the same browser. Send messages and files up to 1,000 MiB without leaving your browser.</p>
+        <p>Start with Host, then open guest tabs in the same browser. Exchange files up to 1,000 MiB between tabs, or connect a terminal with curl for files up to 16 MiB.</p>
         <div class="roles">
           <button id="host">
             <svg viewBox="0 0 24 24"><path d="M3 21h18M6 21V3h12v18M14 12h1"/></svg>
@@ -57,6 +57,18 @@
         <div id="links">
           <a id="open" href="#guest" target="_blank" rel="noopener">Open Guest ↗</a>
           <button id="agentLink" class="primary">Connect Agent</button>
+          <button id="terminalLink" aria-expanded="false" aria-controls="terminalSetup">Connect Terminal</button>
+        </div>
+        <div id="terminalSetup" hidden>
+          <h3>Connect with curl</h3>
+          <p>Use Python 3.9+ on this computer. No packages required. Use test data only. The bridge can read new messages and exchange files up to 16 MiB each.</p>
+          <ol>
+            <li><a download="terminal.py" href="data:application/octet-stream;base64,{{BRIDGE}}">Download terminal.py</a> · <a href="{{SOURCE}}/demo/terminal.py" target="_blank" rel="noopener noreferrer">Review source ↗</a></li>
+            <li>In the download folder, run <code id="terminalCommand"></code></li>
+            <li>Open the private link printed in your terminal in this browser profile. Choose <b>Open room tab</b>, then <b>Request access</b>. Approve the matching Terminal ID here.</li>
+          </ol>
+          <p>Keep the tabs open. Follow the curl examples in the terminal. Stop with Ctrl+C. Keep the link and curl configuration private.</p>
+          <a href="{{SOURCE}}/demo/README.md#connect-terminal" target="_blank" rel="noopener noreferrer">File transfer and API examples ↗</a>
         </div>
         <div id="setup" hidden>
           <h3>Invite a browser agent</h3>
@@ -73,7 +85,7 @@
       <p id="agentPrivacy" hidden>Approved agents receive new room text in their own tab. Their provider may process it. “Agent with files” can also list and download new attachments. Use test data only.</p>
       <p id="error" role="alert"></p>
       <aside class="source" aria-label="Verify this demo">
-        <p>Host and Guest chat stays in this browser. An approved Agent receives text and optionally files in a separate browser tab. The browser blocks fetch, WebSocket and beacon requests with <code>connect-src 'none'</code>.</p>
+        <p>Room traffic stays in this browser unless you approve an Agent or Terminal. Terminal shares new messages and files with a local process. An approved Agent receives text and optionally files in a separate browser tab. The browser blocks fetch, WebSocket and beacon requests with <code>connect-src 'none'</code>.</p>
         <nav aria-label="Inspect this version on GitHub">
           <a href="{{SOURCE}}/site/room.js" target="_blank" rel="noopener noreferrer">Browser code ↗</a>
           <a href="{{SOURCE}}/demo/src/lib.rs" target="_blank" rel="noopener noreferrer">Rust / WASM ↗</a>
@@ -115,6 +127,7 @@
       <div id="participants"></div>
       <div id="requests"></div>
       <div id="offline"></div>
+      <small id="terminalNotice" hidden>Terminal can read new messages and exchange files with a local process.</small>
       <small id="hostNotice" hidden>Closing or reloading this tab deletes the room for everyone.</small>
       <small id="agentNotice" hidden>Agents receive new room text. Their providers may process it. “Agent with files” can download new attachments.</small>
     </details>

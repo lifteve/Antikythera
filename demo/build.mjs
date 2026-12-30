@@ -13,6 +13,7 @@ if (/<\/script/i.test(script) || /<\/style/i.test(style)) throw Error("Unsafe in
 const values = {
   SOURCE: "https://github.com/lifteve/Antikythera/blob/" + revision,
   ICON: "data:image/svg+xml;base64," + readFileSync("site/assets/antikythera-icon.svg", "base64"),
+  BRIDGE: readFileSync("demo/terminal.py", "base64"),
   WASM: readFileSync("site/room.wasm", "base64"),
   STYLE: style, STYLE_HASH: hash(style),
   SCRIPT: script, SCRIPT_HASH: hash(script)

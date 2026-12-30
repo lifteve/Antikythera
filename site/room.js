@@ -43,7 +43,7 @@ function remove(id) {
   document.title = s.host && s.rows.size ? "(" + s.rows.size + ") Join requests" : $("title").textContent;
 }
 
-function row(id, label, actions, agent = false) {
+function row(id, label, actions, agent = false, terminalPeer = false) {
   const s = session;
   if (s.rows.has(id) || s.rows.size >= 32) return;
   const element = document.createElement("li");
@@ -59,7 +59,7 @@ function row(id, label, actions, agent = false) {
     button.onclick = fn;
     element.append(button);
   }
-  s.rows.set(id, {element, agent, seen: Date.now()});
+  s.rows.set(id, {element, agent, terminalPeer, seen: Date.now()});
   $("list").append(element);
   count(s);
   $("empty").hidden = true;
@@ -70,6 +70,12 @@ function stop() {
   const s = session;
   if (!s) return;
   hideKeys();
+  if (s.terminal) {
+    s.terminal.postMessage({stop:true});
+    s.terminal.close();
+  }
+  $("terminalSetup").hidden = true;
+  $("terminalLink").setAttribute("aria-expanded","false");
   if (s.bus) {
     if (s.target) post(s.active ? "left" : "cancel", s.target);
     if (s.host) post("offline");
@@ -100,10 +106,10 @@ async function start(host, notice = "", agentSetup = false, invitation = null) {
   stop();
   if (ended) {
     $("choose").hidden = true;
-    $("error").textContent = notice + "Agent session closed. Open a new invitation to reconnect.";
+    $("error").textContent = notice + (ended.port ? "Terminal disconnected. Restart the bridge." : "Agent session closed. Open a new invitation to reconnect.");
     return;
   }
-  const s = session = {host, agentSetup, invitation, messages:[], fileAccess:invitation?.files, people:new Map(), offline:new Map(), seen:new Map(), rows: new Map(), files: new Map(), urls: []};
+  const s = session = {host, agentSetup, invitation, terminal:invitation?.port, messages:[], fileAccess:invitation?.files, people:new Map(), offline:new Map(), seen:new Map(), rows: new Map(), files: new Map(), urls: []};
   $("choose").hidden = true;
   $("lobby").hidden = true;
   $("error").textContent = "";
@@ -126,11 +132,19 @@ async function start(host, notice = "", agentSetup = false, invitation = null) {
     $("heading").textContent = host ? "Join requests" : "Available hosts";
     $("empty").textContent = host ? "No requests yet. Open a guest tab to join." : "No hosts found. Select Host in another tab.";
     $("links").hidden = !host;
-    $("agentPrivacy").hidden = !(agentSetup || invitation);
+    $("agentPrivacy").hidden = !!s.terminal || !(agentSetup || invitation);
+    if (host) {
+      const preview = location.hostname === "127.0.0.1" && location.port ? " --preview=" + location.port : "";
+      $("terminalCommand").textContent = "python3 -I terminal.py " + s.id + preview;
+    }
     if (agentSetup) $("status").textContent = "Select the host your local agent should request to join.";
     if (invitation) {
       $("status").textContent = "Request " + (invitation.files ? "text and file" : "text-only") + " access to Host " + short(invitation.id) + ".";
       $("empty").textContent = "Waiting for this host. Use the same browser profile and keep the host tab open.";
+    }
+    if (s.terminal) {
+      $("title").textContent = "Terminal";
+      $("status").textContent = "Connect Host " + short(invitation.id) + " to your local bridge. Approval shares new messages and files with this process.";
     }
     $("cancel").hidden = true;
     $("empty").hidden = $("list").hidden = $("heading").hidden = false;
@@ -180,7 +194,7 @@ function enqueue(id, data) {
   const verified = s.me("inspect", data);
   if (verified.id !== id) return;
   const agent = verified.name === "Agent" || verified.name === fileAgent;
-  const label = (agent ? verified.name + " " : "Guest ") + short(id);
+  const label = (verified.name === "Terminal" ? "Terminal " : agent ? verified.name + " " : "Guest ") + short(id);
   row(id, label, [
     ["Approve", () => {
       if (s.people.size >= 16) {
@@ -197,7 +211,7 @@ function enqueue(id, data) {
       post("declined", id);
       remove(id);
     }]
-  ], agent);
+  ], agent, verified.name === "Terminal");
   if (s.active && $("chat").open) {
     $("roster").open = true;
     $("list").scrollIntoView({block:"nearest"});
@@ -216,6 +230,7 @@ function depart(s, id) {
 
 function count(s) {
   const hasAgent = s.agents?.size || [...s.rows.values()].some(item => item.agent);
+  $("terminalNotice").hidden = !s.hasTerminal && ![...s.rows.values()].some(item => item.terminalPeer);
   $("agentNotice").hidden = !hasAgent;
   if (s.host) $("agentPrivacy").hidden = !hasAgent;
   $("count").textContent = "Members (" + s.people.size + ")" +
@@ -239,11 +254,12 @@ function memberRow(id, name, state) {
 
 function display(s, roster) {
   const people = new Map();
+  s.hasTerminal = roster.members.some(m => m.label === "Terminal");
   s.agents = new Set(roster.members.filter(m => m.label === "Agent" || m.label === fileAgent).map(m => m.id));
   s.textOnly = new Set(roster.members.filter(m => m.label === "Agent").map(m => m.id));
   const nodes = roster.members.map(({id,label}, i) => {
     const name = i === 0 ? "Host " + short(id) :
-      (s.agents.has(id) ? label + " " : "Guest ") + short(id);
+      (s.agents.has(id) || label === "Terminal" ? label + " " : "Guest ") + short(id);
     people.set(id, name);
     s.offline.delete(id);
     const item = memberRow(id, name + (s.id === id ? " (you)" : ""), "Online");
@@ -270,6 +286,7 @@ function display(s, roster) {
   }
   if (s.active) return;
   s.active = true;
+  s.terminal?.postMessage({approved:s.id});
   s.last = Date.now();
   s.sent = 0;
   if (s.host) $("requests").append($("list"));
@@ -280,7 +297,7 @@ function display(s, roster) {
   $("hostNotice").hidden = $("minimize").hidden = !s.host;
   $("peer").textContent = "Room " + short(roster.members[0].id);
   $("self").textContent = people.get(s.id);
-  $("avatar").textContent = s.host ? "H" : s.invitation ? "A" : "G";
+  $("avatar").textContent = s.host ? "H" : s.terminal ? "T" : s.invitation ? "A" : "G";
   document.title = $("peer").textContent;
   $("chat").showModal();
   $("text").focus();
@@ -321,10 +338,10 @@ function route(s, {type, from, to, data}) {
     if (type === "pong") s.last = Date.now();
     if (type === "declined" && !s.active) return start(false, "Request declined. ");
     if (type === "offer" && data.member.id === from && !s.guest) {
-      const join = s.me("join", {offer:data, name:s.fileAccess ? fileAgent : s.invitation ? "Agent" : "Guest"});
+      const join = s.me("join", {offer:data, name:s.terminal ? "Terminal" : s.fileAccess ? fileAgent : s.invitation ? "Agent" : "Guest"});
       s.id = s.guest = join.member.id;
-      $("title").textContent = (s.invitation ? "Agent " : "Guest ") + short(s.id);
-      $("status").textContent = s.invitation ? "Waiting for the host to approve your Agent ID. Stay in this tab." :
+      $("title").textContent = (s.terminal ? "Terminal " : s.invitation ? "Agent " : "Guest ") + short(s.id);
+      $("status").textContent = s.terminal ? "Waiting for the host to approve this Terminal ID." : s.invitation ? "Waiting for the host to approve your Agent ID. Stay in this tab." :
         "Waiting for approval. Switch to the Host " + short(from) + " tab and approve your ID.";
       return post("join", from, join);
     }
@@ -342,7 +359,8 @@ function route(s, {type, from, to, data}) {
 }
 
 function record(text, envelope, mine) {
-  if (session.invitation && text) session.messages.push({id:envelope.id,sender:envelope.sender,text});
+  if (session.terminal && text) session.terminal.postMessage({event:{type:"message",id:envelope.id,sender:envelope.sender,text}});
+  if (session.invitation && !session.terminal && text) session.messages.push({id:envelope.id,sender:envelope.sender,text});
   const bubble = document.createElement("div");
   bubble.className = "bubble";
   if (mine) bubble.classList.add("mine");
@@ -390,6 +408,14 @@ function record(text, envelope, mine) {
   return bubble;
 }
 
+function sendText(s, text) {
+  const message = s.me("send", {text});
+  for (const id of s.people.keys()) if (id !== s.id) post("message", id, message);
+  record(text, message, true);
+  s.sent++;
+  return message;
+}
+
 $("compose").onsubmit = event => {
   event.preventDefault();
   const s = session;
@@ -405,10 +431,7 @@ $("compose").onsubmit = event => {
       if (!s.invitation) offerFile(s, file);
       return;
     }
-    const message = s.me("send", {text});
-    for (const id of s.people.keys()) if (id !== s.id) post("message", id, message);
-    record(text, message, true);
-    s.sent++;
+    sendText(s, text);
     $("text").value = "";
     $("text").focus();
   } catch {
@@ -573,7 +596,7 @@ function offerFile(s, file) {
   const t = fileRow(s, message, file, true);
   s.sent++;
   clearFile();
-  prepare(s, t, file, message);
+  return prepare(s, t, file, message);
 }
 
 async function prepare(s, t, file, message) {
@@ -592,6 +615,7 @@ async function prepare(s, t, file, message) {
     t.progress.hidden = true;
     t.status.textContent = format(t.size) + " · Stored in this tab";
     for (const id of t.recipients.keys()) post("file", id, message);
+    return t.id;
   } catch { fail(s, t); }
 }
 
@@ -620,6 +644,7 @@ function fileRow(s, message, info, source) {
   t.paint = drawFlow(t, s.me, source);
   s.files.set(id, t);
   if (!source) {
+    s.terminal?.postMessage({event:{type:"file",id,name,size:t.size,sender:t.sender}});
     const accept = document.createElement("button");
     accept.className = "receive";
     accept.textContent = "Receive file";
@@ -661,6 +686,7 @@ async function nextChunk(s, t) {
 
 function fail(s, t) {
   if (!t || s !== session) return;
+  t.reject?.(Error("Transfer failed"));
   t.writer?.abort().catch(() => {});
   t.status.textContent = "Transfer failed. Send the file again.";
   t.paint(t.index, -1);
@@ -726,7 +752,8 @@ async function receiveChunk(s, t, data) {
     if (t.index * CHUNK < t.size) return nextChunk(s, t);
     if (t.writer) await t.writer.close();
     if (s !== session || !s.files.has(t.id)) return;
-    if (!t.writer) {
+    if (t.resolve) t.resolve(new Blob(t.parts));
+    else if (!t.writer) {
       const link = document.createElement("a");
       link.href = URL.createObjectURL(new Blob(t.parts, {type:"application/octet-stream"}));
       s.urls.push(link.href);
@@ -801,9 +828,80 @@ async function copyInvitation() {
   if ($("command").textContent === invitation) $("copyStatus").textContent = status;
 }
 $("copyCommand").onclick = copyInvitation;
-$("agentLink").onclick = () => setupAgent(session.id);
+$("terminalLink").onclick = () => {
+  $("setup").hidden = true;
+  $("terminalSetup").hidden = !$("terminalSetup").hidden;
+  $("terminalLink").setAttribute("aria-expanded", String(!$("terminalSetup").hidden));
+};
+$("agentLink").onclick = () => {
+  $("terminalSetup").hidden = true;
+  $("terminalLink").setAttribute("aria-expanded","false");
+  setupAgent(session.id);
+};
 $("hideSetup").onclick = () => { $("setup").hidden = true; };
 $("agent").onclick = () => start(false, "", true);
+
+// The loopback page owns HTTP. Only the expected opener may hand us a port.
+function connectTerminal(id, origin) {
+  const opener = window.opener;
+  $("choose").hidden = true;
+  $("error").textContent = "Waiting for the local terminal bridge…";
+  function link(event) {
+    if (event.source !== opener || event.origin !== origin || event.data !== "terminal-link" ||
+        event.ports.length !== 1) return;
+    window.removeEventListener("message", link);
+    window.opener = null;
+    const port = event.ports[0];
+    start(false, "", false, {id,files:true,port});
+    port.onmessage = async ({data}) => {
+      const s = session;
+      if (!s || s.terminal !== port) return;
+      if (data.stop) return start(false);
+      try {
+        if (!s.active) throw Error("Pending");
+        const result = await terminalCommand(s, data);
+        if (s !== session) return;
+        port.postMessage({id:data.id,body:result instanceof Blob ? result : JSON.stringify(result) + "\n"});
+      } catch {
+        if (s === session) port.postMessage({id:data.id,failed:true,body:'{"error":"Command rejected"}'});
+      }
+    };
+  }
+  window.addEventListener("message", link);
+  opener.postMessage("terminal-ready",origin);
+}
+
+async function terminalCommand(s, {path,body}) {
+  const limit = 16 * 1024 * 1024;
+  if (path === "/members") return Array.from(s.people, ([id,name]) => ({id,name}));
+  if (path === "/files") return Array.from(s.files.values()).filter(t => !t.source)
+    .map(({id,name,size,sender}) => ({id,name,size,sender}));
+  if (path.startsWith("/files/")) {
+    const t = s.files.get(path.slice(7));
+    if (!t || t.source || t.size > limit || s.receiving || !s.people.has(t.sender)) throw Error("Unavailable");
+    return new Promise((resolve,reject) => {
+      s.receiving = t;
+      t.resolve = resolve;
+      t.reject = reject;
+      t.row.querySelector(".receive").remove();
+      nextChunk(s,t);
+    });
+  }
+  if (s.sent >= 256 || s.people.size < 2 || body.byteLength > limit) throw Error("Limit");
+  if (path === "/send") {
+    const text = new TextDecoder("utf-8",{fatal:true}).decode(body);
+    if (!text.trim() || text.length > 500) throw Error("Invalid text");
+    const message = sendText(s, text);
+    return {id:message.id};
+  }
+  if (path.startsWith("/files?name=") && s.people.size - s.textOnly.size >= 2) {
+    const name = new URLSearchParams(path.slice(7)).get("name");
+    if (!name || /[\\/\x00-\x1f]/.test(name)) throw Error("Invalid name");
+    const id = await offerFile(s, new File([body],name));
+    if (id) return {id};
+  }
+  throw Error("Unavailable");
+}
 
 // This tab's API shares the same admission, roster and file checks as the UI.
 function agentRoom() {
@@ -812,8 +910,11 @@ function agentRoom() {
 }
 const invite = /^#invite=([a-f0-9]{64})$/.exec(location.hash);
 const setupHost = invite?.[1];
+const terminal = /^#terminal=([a-f0-9]{64}):([1-9][0-9]{0,4})$/.exec(location.hash);
 const pairing = /^#agent(-files)?=([a-f0-9]{64})$/.exec(location.hash);
-if (pairing) {
+if (terminal && window.opener && +terminal[2] <= 65535) {
+  connectTerminal(terminal[1], "http://127.0.0.1:" + terminal[2]);
+} else if (pairing) {
   const id = pairing[2];
   window.antikythera = Object.freeze({
     status() {

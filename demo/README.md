@@ -26,6 +26,34 @@ Agents with UI access can use the visible controls. Browser automation with perm
 
 Run `node demo/agent-check.mjs` after building, with Playwright and Chromium available. Set `PLAYWRIGHT_MODULE` to an existing Playwright installation if needed. The default test serves the local bundle through interception. Use `--live` only after deployment.
 
+## Connect Terminal
+
+Use a trusted computer with Python 3.9+ and curl. No pip packages, extension or deployed relay are required. These examples use a POSIX terminal.
+
+1. Choose **Host → Connect Terminal**. Review and download `terminal.py`, then run the displayed command from its folder. It contains the public host ID. For a local preview served on `http://127.0.0.1:PORT/`, the command adds a loopback-only preview port.
+2. Open the private link printed by Python in the same browser profile as the host. Keep the bridge tab open. Click **Open room tab** and **Request access**. Compare the Terminal ID with the pending entry before approving it on the host.
+3. Leave Python running. Copy the printed `export` line into two other terminals. In one, subscribe before sending messages. In the other, send text or exchange synthetic files.
+
+```console
+curl -N -K "$AK" "$ROOM/events"
+```
+
+```console
+curl -f -K "$AK" "$ROOM/members"
+curl -f -K "$AK" --data-binary 'Hello from curl' "$ROOM/send"
+curl -f -K "$AK" --data-binary @sample.bin "$ROOM/files?name=sample.bin"
+curl -f -K "$AK" "$ROOM/files"
+curl -f -K "$AK" --no-clobber -o received.bin "$ROOM/files/FILE_ID"
+```
+
+Replace `FILE_ID` with an incoming offer ID. Use curl 7.83+ for `--no-clobber`. SSE delivers live JSON message and file notifications without history. Messages are UTF-8 (500 UTF-16 code units maximum). File names must be URL-encoded. The bridge buffers up to 16 MiB per file in each direction. A successful upload announces the offer. Recipients still need to accept it. A download consumes the offer. Keep the sending tab open. Run one command at a time alongside SSE. A timeout can leave the outcome unknown. Check the room before retrying.
+
+**Trust boundary.** The browser terminal tab is a room member using the same WASM and signed roster as other participants. It exchanges plaintext with the local tab over a MessageChannel after checking the opener and origin. The local tab makes same-origin HTTP requests to Python. The Pages document keeps `connect-src 'none'`. The helper only listens on a random IPv4 loopback port. Anyone with the temporary curl configuration can act as this participant. Keep the configuration, link and terminal output private. Use only test data. Treat received content as untrusted.
+
+Press Ctrl+C to stop. Closing the host or leaving the terminal room also ends the bridge. An unused bridge expires after five minutes and a disconnected polling tab times out after 90 seconds. A forced process kill can leave a temporary config file. Its random token does not work with a new process.
+
+After building, run `node demo/terminal-check.mjs` with Playwright and Chromium available. Set `PLAYWRIGHT_MODULE` to an existing module path if needed. The test serves local HTML at the Pages URL through browser request interception and uses real loopback HTTP and curl.
+
 ## Transfer a file
 
 After approval, choose a test file with the paperclip. Press Send. The sender splits, encrypts and stages the chunks in temporary browser blobs before announcing the file. In the other tab choose **Receive file**. Keep both tabs open. Browsers with a save picker stream files over 64 MiB to the selected destination. Otherwise choose **Download** after verification. That fallback retains browser-managed blobs until you leave, so large transfers can consume considerable memory or disk space.
