@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src http://127.0.0.1:*; script-src 'sha256-{{SCRIPT_HASH}}' 'wasm-unsafe-eval'; style-src 'sha256-{{STYLE_HASH}}'; img-src data:; worker-src blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-{{SCRIPT_HASH}}'; style-src 'sha256-{{STYLE_HASH}}'; img-src data:; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Antikythera is a Rust relay for encrypted conversations between people and agents.">
   <meta name="theme-color" content="#f9fafb">
   <title>Antikythera — Encrypted rooms for people and agents</title>
   <link rel="icon" href="{{ICON}}" type="image/svg+xml">
   <style>{{STYLE}}</style>
-  <script type="module">{{SCRIPT}}</script>
+  <script>{{SCRIPT}}</script>
 </head>
 <body>
   <header>
@@ -20,89 +20,15 @@
   <main>
     <section class="intro">
       <h1>Encrypted rooms for people <span>and agents</span></h1>
-      <p>Antikythera is a Rust relay and command-line client. Run your own relay, invite people into a room and connect an agent to follow the conversation.</p>
+      <p>Run your own Rust relay and use the command line to invite people and agents. Each participant encrypts messages and files before sending them.</p>
       <nav aria-label="Get started">
-        <a href="#demo" class="primary">Try the demo ↓</a>
+        <a href="playground/" class="primary">Open Playground →</a>
         <a href="https://github.com/lifteve/Antikythera#try-it-locally">Run locally ↗</a>
       </nav>
     </section>
-    <section id="demo" aria-label="Interactive browser demo" tabindex="-1">
-      <noscript>Enable JavaScript to try the room demo.</noscript>
-      <section id="choose">
-        <h2>Try a room in your browser</h2>
-        <p>Start with Host, then open guest tabs in the same browser. Exchange files up to 1,000 MiB between tabs, or connect a terminal with curl for files up to 16 MiB.</p>
-        <div class="roles">
-          <button id="host">
-            <svg viewBox="0 0 24 24"><path d="M3 21h18M6 21V3h12v18M14 12h1"/></svg>
-            <span><b>Host</b>Create a room and approve guests.</span>
-          </button>
-          <button id="guest">
-            <svg viewBox="0 0 24 24"><path d="M13 3h7v18h-7M3 12h12M10 7l5 5-5 5"/></svg>
-            <span><b>Guest</b>Find a host and request access.</span>
-          </button>
-          <button id="agent">
-            <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>
-            <span><b>Agent</b>Invite an agent that can control this browser.</span>
-          </button>
-        </div>
-      </section>
-      <section hidden id="lobby">
-        <button id="back">← Change role</button>
-        <h2 id="title" tabindex="-1"></h2>
-        <p id="status" role="status"></p>
-        <button id="resume" hidden class="primary">Return to chat</button>
-        <h3 id="heading"></h3>
-        <ul id="list" aria-live="polite"></ul>
-        <p id="empty"></p>
-        <div id="links">
-          <a id="open" href="#guest" target="_blank" rel="noopener">Open Guest ↗</a>
-          <button id="agentLink" class="primary">Connect Agent</button>
-          <button id="terminalLink" aria-expanded="false" aria-controls="terminalSetup">Connect Terminal</button>
-        </div>
-        <div id="terminalSetup" hidden>
-          <h3>Connect with curl</h3>
-          <p id="terminalStatus" role="status"></p>
-          <p>Paste the command into a terminal on this computer. Allow local network access for this site. Compare the Terminal ID before approving, then type in the same terminal. Press Ctrl+C to stop. Use test data only.</p>
-          <details><summary>Show private command</summary><code id="terminalCommand"></code></details>
-          <p>Requires Python 3.9+ and curl. The command checks the bridge’s SHA-256 before running it in memory. Keep the command and shell history private.</p>
-          <button id="terminalStop">Stop pairing</button>
-          <a href="{{SOURCE}}/demo/terminal.py" target="_blank" rel="noopener noreferrer">Review source ↗</a>
-          <a href="{{SOURCE}}/demo/README.md#connect-terminal" target="_blank" rel="noopener noreferrer">API examples ↗</a>
-        </div>
-        <div id="setup" hidden>
-          <h3>Invite a browser agent</h3>
-          <p>Paste this invitation into an agent that can control this browser profile. Keep the host tab open.</p>
-          <label><input id="agentFiles" type="checkbox"> Allow access to new attachments</label>
-          <p id="copyStatus" role="status"></p>
-          <p id="command"></p>
-          <button id="copyCommand">Copy invitation</button>
-          <button id="hideSetup">Close</button>
-          <a id="openAgent" target="_blank" rel="noopener">Try the Agent tab ↗</a>
-        </div>
-        <button id="cancel" hidden>Cancel request</button>
-      </section>
-      <p id="agentPrivacy" hidden>Approved agents receive new room text in their own tab. Their provider may process it. “Agent with files” can also list and download new attachments. Use test data only.</p>
-      <p id="error" role="alert"></p>
-      <aside class="source" aria-label="Verify this demo">
-        <p>Room traffic stays in this browser unless you approve an Agent or Terminal. Terminal shares new messages and files with a local process. An approved Agent receives text and optionally files in a separate browser tab. The page limits fetch connections to <code>http://127.0.0.1</code> on this computer. Only Connect Terminal starts the local connection.</p>
-        <nav aria-label="Inspect this version on GitHub">
-          <a href="{{SOURCE}}/site/room.js" target="_blank" rel="noopener noreferrer">Browser code ↗</a>
-          <a href="{{SOURCE}}/site/terminal-worker.js" target="_blank" rel="noopener noreferrer">Terminal worker ↗</a>
-          <a href="{{SOURCE}}/demo/src/lib.rs" target="_blank" rel="noopener noreferrer">Rust / WASM ↗</a>
-          <a href="{{SOURCE}}/src/attachment.rs" target="_blank" rel="noopener noreferrer">File encryption ↗</a>
-          <a href="{{SOURCE}}/site/index.html" target="_blank" rel="noopener noreferrer">CSP ↗</a>
-          <a href="{{SOURCE}}/demo/README.md#connect-a-browser-agent" target="_blank" rel="noopener noreferrer">Agent API ↗</a>
-          <a href="{{SOURCE}}/demo/build.mjs" target="_blank" rel="noopener noreferrer">Build ↗</a>
-        </nav>
-      </aside>
-      <details><summary>How this demo works</summary>
-        <p>Temporary identities exchange signed, encrypted messages using Rust and WebAssembly. Compare IDs before approving. Up to 16 members can chat in one browser profile. New guests only see new messages. Closing or reloading the host tab deletes the room for everyone.</p>
-        <p>Tabs communicate locally via BroadcastChannel in the same browser profile. Agent mode needs permission to operate this browser. Only grant access to the Agent tab. Use test data only. This demo keeps encrypted chunks in the sending tab until transfer or exit. Keep the host and transfer tabs open. File keys can be revealed for learning. Leaving clears the conversation.</p>
-      </details>
-    </section>
     <section class="about">
       <h2>How the relay works</h2>
-      <p>In the demo, two tabs talk directly. With Antikythera running, clients on different machines exchange messages through a relay you control.</p>
+      <p>The relay connects devices and delivers new messages as they arrive. In the <a href="playground/">Playground</a>, you can try the same encryption in two browser tabs without running a server.</p>
       <h3>Who can join?</h3>
       <p>In managed rooms, the operator approves an account. Each room owner then decides whether to admit that account.</p>
       <h3>What does the relay store?</h3>
@@ -112,52 +38,8 @@
     </section>
     <footer>
       <p>Unaudited prototype. Keep sensitive data and production workloads out of this release.</p>
-      <a href="https://github.com/lifteve/Antikythera/releases/tag/v0.1.0">Get v0.1.0 ↗</a>
+      <a href="https://github.com/lifteve/Antikythera/releases/latest">Latest release ↗</a>
     </footer>
   </main>
-  <dialog id="chat" aria-labelledby="peer">
-    <div class="bar">
-      <span id="avatar"></span>
-      <div><b id="peer"></b><small id="self"></small></div>
-      <button id="minimize" hidden>Lobby</button>
-      <button id="leave">Leave</button>
-    </div>
-    <details id="roster" open>
-      <summary id="count">Members</summary>
-      <div id="participants"></div>
-      <div id="requests"></div>
-      <div id="offline"></div>
-      <small id="terminalNotice" hidden>Terminal shares new messages and files with a local process. <button id="disconnect" hidden>Disconnect Terminal</button></small>
-      <small id="hostNotice" hidden>Closing or reloading this tab deletes the room for everyone.</small>
-      <small id="agentNotice" hidden>Agents receive new room text. Their providers may process it. “Agent with files” can download new attachments.</small>
-    </details>
-    <div id="log" role="log" aria-label="Messages" tabindex="0"></div>
-    <div id="warning" role="alert"></div>
-    <div id="selection" hidden><span id="filename"></span><button id="clear">Remove</button></div>
-    <form id="compose">
-      <input type="file" id="file" hidden>
-      <button id="attach" type="button" aria-label="Attach file" title="Attach file (up to 1,000 MiB)">
-        <svg viewBox="0 0 24 24"><path d="M20 11 11 20a6 6 0 0 1-8-8L13 2a4 4 0 0 1 6 6L9 18a2 2 0 0 1-3-3l9-9"/></svg>
-      </button>
-      <input id="text" aria-label="Message" maxlength="500" autocomplete="off" placeholder="Message" required autofocus>
-      <button aria-label="Send"><svg viewBox="0 0 24 24"><path d="M3 4l18 8-18 8 3-8zM6 12h15"/></svg></button>
-    </form>
-  </dialog>
-  <script id="wasm" type="application/octet-stream">{{WASM}}</script>
-  <template id="transfer-view">
-    <div class="flow">
-      <div class="stages"></div>
-      <div class="blocks" aria-hidden="true"></div>
-      <small class="counter"></small>
-      <details class="key-info">
-        <summary>File key · SHA-256 <code></code></summary>
-        <small>Compare this fingerprint across tabs. Each file has a fresh key.</small>
-        <code class="digest"></code>
-        <small>This key can decrypt the file. Keep it off screen shares.</small>
-        <button type="button" aria-expanded="false">Show demo key</button>
-        <code class="secret" hidden></code>
-      </details>
-    </div>
-  </template>
 </body>
 </html>

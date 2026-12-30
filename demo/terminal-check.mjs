@@ -34,7 +34,7 @@ try {
   context.setDefaultTimeout(15000);
   if (!preview) await context.grantPermissions(["local-network-access"],{origin:new URL(base).origin});
   if (!preview) await context.route(base+"**", route=>route.fulfill({
-    contentType:"text/html",body:readFileSync("demo/target/pages/index.html")
+    contentType:"text/html",body:readFileSync("demo/target/pages/playground/index.html")
   }));
   await context.addInitScript(() => {
     Object.defineProperty(navigator,"clipboard",{value:{writeText(value) { window.copied = value; }}});
@@ -42,8 +42,8 @@ try {
   const host = await context.newPage();
   host.on("pageerror",err=>console.error(err.message));
   host.on("console",m=>{if (/CORS|Private Network|Content Security|local network/i.test(m.text())) console.error(m.text().slice(0,180));});
-  const response = await host.goto(base);
-  assert((await response.body()).equals(readFileSync("demo/target/pages/index.html")));
+  const response = await host.goto(base+"playground/");
+  assert((await response.body()).equals(readFileSync("demo/target/pages/playground/index.html")));
   await host.click("#host");
   await host.click("#terminalLink");
   const command = await host.evaluate(()=>window.copied);
@@ -89,7 +89,7 @@ try {
     console.log("PASS: single Host tab, signed request, approval and HTTP access controls");
 
     const guest = await context.newPage();
-    await guest.goto(base+"#guest");
+    await guest.goto(base+"playground/#guest");
     await guest.click("#list button");
     await host.click("#list .primary");
     await host.getByText("Members (3)").waitFor();
