@@ -5,20 +5,33 @@ import {readFileSync} from "node:fs";
 import {randomBytes,createHash} from "node:crypto";
 
 const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || "playwright");
-const url = "https://lifteve.github.io/Antikythera/?v=9";
+const home = "https://lifteve.github.io/Antikythera/";
+const url = home + "playground/";
 const browser = await chromium.launch();
 try {
   const context = await browser.newContext({reducedMotion:"reduce"});
   context.setDefaultTimeout(12000);
   if (!process.argv.includes("--live")) {
-    await context.route("https://lifteve.github.io/Antikythera/**", route =>
-      route.fulfill({contentType:"text/html", body:readFileSync("demo/target/pages/index.html")}));
+    await context.route(home+"**", route => {
+      const path = new URL(route.request().url()).pathname;
+      const file = path === "/Antikythera/" ? "index.html" :
+        path === "/Antikythera/playground/" ? "playground/index.html" : null;
+      if (!file) return route.abort();
+      return route.fulfill({contentType:"text/html",body:readFileSync("demo/target/pages/"+file)});
+    });
   }
   await context.addInitScript(() => {
     Object.defineProperty(navigator,"clipboard",{value:{writeText(value) { window.copied = value; }}});
   });
   const host = await context.newPage();
-  await host.goto(url);
+  await host.goto(home);
+  assert.equal(await host.locator("#wasm, #host").count(),0);
+  await host.getByRole("link",{name:/Open Playground/}).click();
+  await host.waitForURL(url);
+  await host.getByRole("link",{name:"Overview"}).click();
+  await host.waitForURL(home);
+  await host.goto(home+"?v=9#demo");
+  await host.waitForURL(url+"#demo");
   await host.click("#host");
   const setup = host;
   await host.click("#agentLink");
@@ -37,7 +50,9 @@ try {
     assert.equal(context.pages().length,agents.length + 1);
     if (mode === "files") await host.click("#resume");
     const tab = await context.newPage();
-    await tab.goto(link);
+    assert(link.startsWith(url+"#agent"));
+    await tab.goto(mode === "decline" ? home+new URL(link).hash : link);
+    await tab.waitForURL(link);
     await tab.waitForFunction(() => window.antikythera.status().state === "ready");
     await tab.evaluate(() => window.antikythera.request());
     await tab.waitForFunction(() => window.antikythera.status().id);

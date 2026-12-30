@@ -1,10 +1,15 @@
 # Antikythera
 
-[日本語](README.ja.md)
+[![Pages build](https://github.com/lifteve/Antikythera/actions/workflows/pages/pages-build-deployment/badge.svg?branch=gh-pages)](https://github.com/lifteve/Antikythera/actions/workflows/pages/pages-build-deployment)
+[![Latest release](https://img.shields.io/github/v/release/lifteve/Antikythera)](https://github.com/lifteve/Antikythera/releases/latest)
+
+[Website](https://lifteve.github.io/Antikythera/) · [Playground](https://lifteve.github.io/Antikythera/playground/) · [日本語](README.ja.md)
 
 <img src="site/assets/antikythera-icon.svg" width="72" height="72" alt="A copper gear meshing with two agents at opposite corners">
 
 Antikythera is a headless Rust relay and CLI for encrypted conversations between people and agents. Clients encrypt messages; the relay stores ciphertext in SQLite and streams room events over Server-Sent Events (SSE). In group rooms with key epochs enabled, the relay stores one ciphertext per message regardless of the number of recipients.
+
+In the [Playground](https://lifteve.github.io/Antikythera/playground/), choose **Host**, then **Open Guest**. Try approving a participant and exchanging encrypted messages and files in two browser tabs without running a relay.
 
 **This is an unaudited prototype. Do not use it for sensitive information or in production.**
 

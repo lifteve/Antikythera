@@ -13,22 +13,28 @@ const script = read("room.js")
   .replace('"{{HELPER_HASH}}"', JSON.stringify(createHash("sha256").update(helper).digest("hex")))
   .replace('"{{REVISION}}"', JSON.stringify(revision));
 const style = read("style.css") + "\n" + read("demo.css");
-if (/<\/script/i.test(script) || /<\/style/i.test(style)) throw Error("Unsafe inline closing tag");
-const values = {
+const common = {
   SOURCE: "https://github.com/lifteve/Antikythera/blob/" + revision,
   ICON: "data:image/svg+xml;base64," + readFileSync("site/assets/antikythera-icon.svg", "base64"),
-  WASM: readFileSync("site/room.wasm", "base64"),
-  STYLE: style, STYLE_HASH: hash(style),
-  SCRIPT: script, SCRIPT_HASH: hash(script)
 };
-const html = read("index.html").replace(/\{\{([A-Z_]+)\}\}/g, (_, key) => {
-  if (!Object.hasOwn(values, key)) throw Error("Unknown template field " + key);
-  return values[key];
-});
 const out = "demo/target/pages";
-mkdirSync(out, {recursive:true});
-writeFileSync(out + "/index.html", html);
+mkdirSync(out + "/playground", {recursive:true});
+
+function build(template, path, css, js, extra = {}) {
+  if (/<\/script/i.test(js) || /<\/style/i.test(css)) throw Error("Unsafe inline closing tag");
+  const values = {...common, ...extra, STYLE:css, STYLE_HASH:hash(css), SCRIPT:js, SCRIPT_HASH:hash(js)};
+  const html = read(template).replace(/\{\{([A-Z_]+)\}\}/g, (_, key) => {
+    if (!Object.hasOwn(values, key)) throw Error("Unknown template field " + key);
+    return values[key];
+  });
+  writeFileSync(out + path, html);
+}
+
+build("index.html", "/index.html", read("style.css"), read("legacy.js"));
+build("playground.html", "/playground/index.html", style, script, {
+  WASM: readFileSync("site/room.wasm", "base64")
+});
 writeFileSync(out + "/.nojekyll", "");
 // Local preview only. Production downloads the immutable source revision.
 writeFileSync(out + "/terminal.py",helper);
-console.log("Built " + out + "/index.html for " + revision);
+console.log("Built overview and playground in " + out + " for " + revision);
