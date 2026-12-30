@@ -110,7 +110,6 @@ form button:hover { background: var(--blue) }
 
 #roster:has(li) #count { color: #9a4600 }
 
-#terminalLink { grid-column: 1 / -1 }
 #terminalSetup a { margin: 0 6px; font-size: .9rem }
 #terminalStatus { font-weight: 600 }
 #terminalCommand { display: block; user-select: all; overflow-wrap: anywhere; padding: 10px; background: #edf3f7 }
@@ -120,8 +119,23 @@ form button:hover { background: var(--blue) }
 #openAgent { display: inline-block; margin: 8px }
 #command { display: block; overflow-wrap: anywhere; padding: 12px; background: #edf3f7 }
 #agentNotice { display: block; margin: 6px 0; color: #7b3700 }
-#links { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; text-align: center }
-#links > * { padding-inline: 4px; font-size: .95rem }
+#links { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 20px }
+#links > * {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 12px 8px; border: 1px solid #bad3e5; border-radius: 10px;
+  background: #f4f9fd; font-size: .95rem; font-weight: 600; text-decoration: none;
+}
+/* Three local glyphs in order: Guest, Agent, Terminal. */
+@font-face {
+  font-family: "Antikythera Actions";
+  src: url("data:font/otf;base64,T1RUTwAJAIAAAwAQQ0ZGID3hf+UAAATEAAADbU9TLzJJn1XxAAABAAAAAGBjbWFwoB4AVAAABGAAAABEaGVhZDGMS+oAAACcAAAANmhoZWEDSgNNAAAA1AAAACRobXR4DwAAAAAACDQAAAAQbWF4cAAEUAAAAAD4AAAABm5hbWXKPfCNAAABYAAAAwBwb3N0AAMAAAAABKQAAAAgAAEAAAABAAB7ZwFSXw889QADA8AAAAAA51sECQAAAADnWwQJACgAAAOYAyAAAAADAAIAAAAAAAAAAQAAA0j/iAAAA8AAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAQAAFAAAAQAAAADA8AB9AAFAAACigK7AAAAjAKKArsAAAHfADEBAgAAAAAAAAAAAAAAAAAAAAEQAAAAAAAAAAAAAABYWFhYAEDgAeADA0j/iAAAAyAAAAAAAAEAAAAAAaQDIAAAAAAAAAAAACIBngABAAAAAAAAAAEACwABAAAAAAABABMAAAABAAAAAAACAAcAOQABAAAAAAADAB0BCwABAAAAAAAEABsATgABAAAAAAAFAAsA6gABAAAAAAAGABkAnwABAAAAAAAHAAEACwABAAAAAAAIAAEACwABAAAAAAAJAAEACwABAAAAAAAKAAEACwABAAAAAAALAAEACwABAAAAAAAMAAEACwABAAAAAAANAAEACwABAAAAAAAOAAEACwABAAAAAAAQABMAAAABAAAAAAARAAcAOQADAAEECQAAAAIAKQADAAEECQABACYAEwADAAEECQACAA4AQAADAAEECQADADoBKAADAAEECQAEADYAaQADAAEECQAFABYA9QADAAEECQAGADIAuAADAAEECQAHAAIAKQADAAEECQAIAAIAKQADAAEECQAJAAIAKQADAAEECQAKAAIAKQADAAEECQALAAIAKQADAAEECQAMAAIAKQADAAEECQANAAIAKQADAAEECQAOAAIAKQADAAEECQAQACYAEwADAAEECQARAA4AQEFudGlreXRoZXJhIEFjdGlvbnMAQQBuAHQAaQBrAHkAdABoAGUAcgBhACAAQQBjAHQAaQBvAG4Ac1JlZ3VsYXIAUgBlAGcAdQBsAGEAckFudGlreXRoZXJhIEFjdGlvbnMgUmVndWxhcgBBAG4AdABpAGsAeQB0AGgAZQByAGEAIABBAGMAdABpAG8AbgBzACAAUgBlAGcAdQBsAGEAckFudGlreXRoZXJhQWN0aW9uc1JlZ3VsYXIAQQBuAHQAaQBrAHkAdABoAGUAcgBhAEEAYwB0AGkAbwBuAHMAUgBlAGcAdQBsAGEAclZlcnNpb24gMC4xAFYAZQByAHMAaQBvAG4AIAAwAC4AMSA6QW50aWt5dGhlcmEgQWN0aW9ucyBSZWd1bGFyACAAOgBBAG4AdABpAGsAeQB0AGgAZQByAGEAIABBAGMAdABpAG8AbgBzACAAUgBlAGcAdQBsAGEAcgAAAAEAAwABAAAADAAEADgAAAAKAAgAAgACAADgAeAC4AP//wAAAADgAeAC4AP//wAAIAAgACAAAAEAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAQBAAEBARpBbnRpa3l0aGVyYUFjdGlvbnNSZWd1bGFyAAEBAUn4GwD4HAL4HQP4HgSLi/nc+lQFHQAAAM4PHQAAANURix0AAANtEh4KABBBZmZmZmZmfx4PHg8eCgAQQWZmZmZmZn8eDx4PDAcABwEBDCc6QUZLU1ZlcnNpb24gMC4xQW50aWt5dGhlcmEgQWN0aW9ucyBSZWd1bGFyQW50aWt5dGhlcmEgQWN0aW9uc1JlZ3VsYXJndWVzdGFnZW50dGVybWluYWwAAAABiwGMAY0ABAIAAQAEAGsB4gKM+lQO+lT5PPjEFYv7AjEx+wKLCPsCizHli/cCCIv3AuXl9wKLCPcCi+Uxi/sCCDuLFYvNVcFJiwhJi1VVi0kIi0nBVc2LCM2LwcGLzQj8dPzEFYv4Lvlki4v8Lgg7iwWL98D8xIuL+8AIDvpU96z47BX4JIsF9ovAVosgCIv7rAWLIFZWIIsI/CSLBSCLVsCL9giL96wFi/bAwPaLCIs7FVaLcHCLVgiL+6wFi1amcMCLCPgkiwXAi6ami8AIi/esBYvAcKZWiwj8JIsF9zT3hBXbiwWLi4uLi4sIi/s0BYuLi4uLiwg7iwWLi4uLi4sIi/c0BYuLi4uLiwh3sxX3DIsFpouYfotwCIuLBYtwfn5wiwj7DIsFcIt+mIumCIuLBYummJimiwhP/CQVi4sFpouYfotwCIv7DAWLcH5+cIsIi4sFcIt+mIumCIv3DAWLppiYposI94SLFYuLBaaLmH6LcAiL+wwFi3B+fnCLCIuLBXCLfpiLpgiL9wwFi6aYmKaLCPzEixXbiwWLi4uLi4sIi/tcBYuLi4uLiwg7iwWLi4uLi4sIi/dcBYuLi4uLiwj5tIsV24sFi4uLi4uLCIv7XAWLi4uLi4sIO4sFi4uLi4uLCIv3XAWLi4uLi4sIDvpU9zT5ZBX5FIsF24uzY4s7CIv8dAWLO2NjO4sI/RSLBTuLY7OL2wiL+HQFi9uzs9uLCIs7FXCLfn6LcAiL/HQFi3CYfqaLCPkUiwWmi5iYi6YIi/h0BYumfphwiwj9FIsF2/s0FcPDBfdE+0QF+0T7RAVTwwX3DPcMBfcMOxX3hIsFi4uLi4uLCIs7BYuLi4uLiwj7hIsFi4uLi4uLCIvbBYuLi4uLiwgOAAAAA8AAAAPAAAADwAAAA8AAAA==") format("opentype");
+}
+#links span { font: 1.25rem/1 "Antikythera Actions" }
+#links > :hover, #links > :focus-visible { background: #e5f2fd; border-color: var(--blue) }
+@media (max-width: 44rem) {
+  #links { grid-template-columns: 1fr }
+  #links > * { justify-content: start; padding-inline: 16px }
+}
 #setup { margin: 14px 0; user-select: text }
 #command { user-select: all }
 #copyStatus { color: #165b43; font-weight: 600 }

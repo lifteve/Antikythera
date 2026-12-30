@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src http://127.0.0.1:*; script-src 'sha256-{{SCRIPT_HASH}}' 'wasm-unsafe-eval'; style-src 'sha256-{{STYLE_HASH}}'; img-src data:; worker-src blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src http://127.0.0.1:*; script-src 'sha256-{{SCRIPT_HASH}}' 'wasm-unsafe-eval'; style-src 'sha256-{{STYLE_HASH}}'; img-src data:; font-src data:; worker-src blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Try a temporary encrypted room in your browser with guests, agents and a terminal.">
   <meta name="theme-color" content="#f9fafb">
@@ -48,9 +48,9 @@
         <ul id="list" aria-live="polite"></ul>
         <p id="empty"></p>
         <div id="links">
-          <a id="open" href="#guest" target="_blank" rel="noopener">Open Guest ↗</a>
-          <button id="agentLink" class="primary">Connect Agent</button>
-          <button id="terminalLink" aria-expanded="false" aria-controls="terminalSetup">Connect Terminal</button>
+          <a id="open" href="#guest" target="_blank" rel="noopener"><span aria-hidden="true">&#xe001;</span> Open Guest ↗</a>
+          <button id="agentLink"><span aria-hidden="true">&#xe002;</span> Connect Agent</button>
+          <button id="terminalLink" aria-expanded="false" aria-controls="terminalSetup"><span aria-hidden="true">&#xe003;</span> Connect Terminal</button>
         </div>
         <div id="terminalSetup" hidden>
           <h3>Connect with curl</h3>
