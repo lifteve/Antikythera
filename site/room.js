@@ -196,7 +196,7 @@ function enqueue(id, data) {
       s.seen.set(id, Date.now());
       if (s.bridge?.id === id) {
         $("terminalStatus").textContent = "Connected. Type messages in your terminal.";
-        $("terminalStop").textContent = "Disconnect Terminal";
+        $("terminalStop").hidden = true;
       }
       publish(s, approval);
     }],
@@ -234,25 +234,23 @@ function count(s) {
     (s.host && s.rows.size ? " · " + s.rows.size + " pending" : "");
 }
 
-function badge(state) {
-  const label = document.createElement("span");
+function badge(state, tag = "span") {
+  const label = document.createElement(tag);
   label.className = "badge " + state.toLowerCase();
   label.textContent = state;
   return label;
 }
 
-function memberRow(id, name, state) {
+function memberRow(id, name, status) {
   const item = document.createElement("div");
   item.className = "member";
   item.title = id;
-  item.append(document.createTextNode(name), badge(state));
+  item.append(document.createTextNode(name), status);
   return item;
 }
 
 function display(s, roster) {
   const people = new Map();
-  $("terminalNotice").hidden = !roster.members.some(m => m.label === "Terminal");
-  $("disconnect").hidden = !s.bridge?.id;
   s.agents = new Set(roster.members.filter(m => m.label === "Agent" || m.label === fileAgent).map(m => m.id));
   s.textOnly = new Set(roster.members.filter(m => m.label === "Agent").map(m => m.id));
   const nodes = roster.members.map(({id,label}, i) => {
@@ -260,14 +258,31 @@ function display(s, roster) {
       (s.agents.has(id) || label === "Terminal" ? label + " " : "Guest ") + short(id);
     people.set(id, name);
     s.offline.delete(id);
-    const item = memberRow(id, name + (s.id === id ? " (you)" : ""), "Online");
+    const terminal = s.host && id === s.bridge?.id;
+    const status = badge("Online", terminal ? "button" : "span");
+    const item = memberRow(id, name + (s.id === id ? " (you)" : ""), status);
+    if (terminal) {
+      status.setAttribute("aria-label", "Terminal online, connection options");
+      const menu = document.createElement("div");
+      menu.popover = "auto";
+      menu.className = "terminal-menu";
+      status.popoverTargetElement = menu;
+      const disconnect = document.createElement("button");
+      disconnect.textContent = "Disconnect";
+      disconnect.autofocus = true;
+      disconnect.onclick = () => {
+        if (s === session && s.bridge?.id === id) endTerminal(s, "Terminal disconnected.");
+      };
+      menu.append(disconnect);
+      item.append(menu);
+    }
     if (id === s.id) item.classList.add("self");
     return item;
   });
   // Keep only a short display history, separate from the signed delivery roster.
   for (const [id, name] of s.people) if (!people.has(id)) s.offline.set(id, name);
   while (s.offline.size > 16) s.offline.delete(s.offline.keys().next().value);
-  $("offline").replaceChildren(...Array.from(s.offline, ([id,name]) => memberRow(id,name,"Offline")));
+  $("offline").replaceChildren(...Array.from(s.offline, ([id,name]) => memberRow(id,name,badge("Offline"))));
   s.people = people;
   $("participants").replaceChildren(...nodes);
   count(s);
@@ -790,7 +805,6 @@ function endTerminal(s, reason, leaving = false) {
   $("terminalCommand").textContent = "";
   $("terminalStatus").textContent = reason;
   $("terminalStop").hidden = true;
-  $("disconnect").hidden = true;
   if (!leaving && bridge.id) {
     remove(bridge.id);
     depart(s,bridge.id);
@@ -865,7 +879,7 @@ $("terminalLink").onclick = async () => {
   }
   if ($("terminalCommand").textContent === command) $("terminalStatus").textContent = message;
 };
-$("disconnect").onclick = $("terminalStop").onclick = () => endTerminal(session,"Terminal stopped.");
+$("terminalStop").onclick = () => endTerminal(session,"Terminal stopped.");
 
 function setupAgent(id) {
   const update = () => {

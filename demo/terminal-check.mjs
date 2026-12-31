@@ -137,9 +137,24 @@ try {
     assert.equal(hash(readFileSync(join(dir,"out.bin"))),hash(input));
     console.log("PASS: 11 MiB, two chunks both directions, matching SHA-256");
     const exit = once(helper,"exit",{signal:AbortSignal.timeout(12000)});
-    await host.close();
+    if (process.argv.includes("--disconnect")) {
+      const options = host.getByRole("button",{name:"Terminal online, connection options"});
+      const disconnect = host.getByRole("button",{name:"Disconnect",exact:true});
+      assert.equal(await guest.locator("button.badge").count(),0);
+      assert.equal(await disconnect.isVisible(),false);
+      await options.click();
+      const badge = await options.boundingBox();
+      const menu = await host.locator(".terminal-menu").boundingBox();
+      assert(Math.abs(menu.x + menu.width - badge.x - badge.width) < 1);
+      await disconnect.waitFor();
+      await host.keyboard.press("Escape");
+      await disconnect.waitFor({state:"hidden"});
+      await options.press("Enter");
+      await disconnect.click();
+      await host.locator("#offline").getByText(/^Terminal /).waitFor();
+    } else await host.close();
     assert.equal((await exit)[0],0);
-    console.log("PASS: Host shutdown stops bridge");
+    console.log("PASS: Host stops bridge");
   }
 } finally {
   stream?.kill();
