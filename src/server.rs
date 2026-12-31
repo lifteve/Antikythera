@@ -1,5 +1,7 @@
 #[path = "managed_rooms.rs"]
 mod managed;
+#[path = "room_delete.rs"]
+mod room_delete;
 
 #[path = "contact_api.rs"]
 mod contacts;
@@ -168,6 +170,7 @@ fn room_router(path: &Path, managed: bool, log_stdout: bool) -> anyhow::Result<R
       CREATE INDEX IF NOT EXISTS room_feed ON messages(room,cursor);
     ",
     )?;
+    room_delete::migrate(&db)?;
     file::migrate(&db)?;
     contacts::migrate(&db)?;
     if managed {
@@ -182,7 +185,9 @@ fn room_router(path: &Path, managed: bool, log_stdout: bool) -> anyhow::Result<R
         managed,
         log_stdout,
     }));
+    room_delete::start_cleanup(&app);
     let router = Router::new()
+        .route("/v1/rooms/delete", post(room_delete::delete))
         .route("/health", get(|| async { "ok" }))
         .route("/v1/challenge", post(make_nonce))
         .route("/v1/session", post(register))
@@ -272,6 +277,7 @@ async fn register(
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(db_err)?;
+        room_delete::ensure_open(&tx, &req.room)?;
         let account = if let Some(claim) = claim {
             managed::bind(&tx, &req.room, claim.user_id(), &req.member.id)?;
             Some(
@@ -353,6 +359,7 @@ fn bearer(headers: &HeaderMap) -> Web<&str> {
         .ok_or_else(unauthorized)
 }
 fn verify_account_link(db: &Connection, g: &Grant) -> Web<()> {
+    room_delete::ensure_open(db, &g.room)?;
     if g.expires <= Instant::now() {
         return Err(unauthorized());
     }
@@ -620,6 +627,11 @@ async fn feed_for(
                 Ok((end,rows)) if end>cursor => {
                     cursor=end;
                     for entry in rows {
+                        // A slow reader may have yielded control during a rotation or deletion.
+                        if !updates.is_empty() && !app.0.db.lock().is_ok_and(|db|file::current_epoch_if_allowed(&db,&g).is_ok()) {
+                            yield Ok(Event::default().event("error").data("room access ended"));
+                            return;
+                        }
                         match Event::default().event(entry.event_type()).id(entry.cursor().to_string()).json_data(&entry) {
                             Ok(event)=>{
                                 terminal_log::emit(app.0.log_stdout, format_args!("relay sse_emit cursor={}", entry.cursor()));

@@ -153,6 +153,7 @@ fn request(db: &Connection, who: &str, request: ContactRequest) -> Web<serde_jso
     let occupied: bool = db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM members WHERE room=?1)
+          OR EXISTS(SELECT 1 FROM deleted_rooms WHERE room=?1)
           OR EXISTS(SELECT 1 FROM contact_requests WHERE room=?1)",
             [&request.room],
             |r| r.get(0),

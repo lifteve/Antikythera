@@ -7,7 +7,7 @@ use reqwest::{Method, StatusCode};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fs::File};
 
-async fn editor(relay: &Relay, s: &Session) -> Result<Editor> {
+pub(super) async fn editor(relay: &Relay, s: &Session) -> Result<Editor> {
     let state: Editor = decode(
         relay
             .http
@@ -58,6 +58,16 @@ pub(super) async fn rotate(relay: &Relay, profile: &Profile, member: Vec<String>
     let state = editor(relay, &session).await?;
     let mut allowed: BTreeSet<String> = member.into_iter().collect();
     allowed.insert(profile.id()?);
+    let next = install(relay, profile, &session, state, &allowed).await?;
+    print_json(&serde_json::json!({"epoch":next,"members":allowed}))
+}
+pub(super) async fn install(
+    relay: &Relay,
+    profile: &Profile,
+    session: &Session,
+    state: Editor,
+    allowed: &BTreeSet<String>,
+) -> Result<i64> {
     let roster: Vec<_> = state
         .candidates
         .into_iter()
@@ -67,6 +77,9 @@ pub(super) async fn rotate(relay: &Relay, profile: &Profile, member: Vec<String>
         roster.len() == allowed.len(),
         "unknown candidate fingerprint"
     );
+    for member in &roster {
+        member.verify(&profile.room()?)?;
+    }
     let next = state.active.checked_add(1).context("epoch overflow")?;
     let epoch = Epoch::make(profile, next, &roster)?;
     let observed: Epoch = decode(
@@ -84,7 +97,7 @@ pub(super) async fn rotate(relay: &Relay, profile: &Profile, member: Vec<String>
         observed.signature == epoch.signature,
         "epoch confirmation mismatch"
     );
-    print_json(&serde_json::json!({"epoch":next,"members":allowed}))
+    Ok(next)
 }
 fn load_state(path: &Path) -> Result<Resume> {
     #[cfg(unix)]
@@ -378,10 +391,10 @@ impl DownloadCache {
             use std::os::unix::fs::DirBuilderExt;
             builder.mode(0o700);
         }
-        if let Err(e) = builder.create(&dir) {
-            if e.kind() != std::io::ErrorKind::AlreadyExists {
-                return Err(e.into());
-            }
+        if let Err(e) = builder.create(&dir)
+            && e.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            return Err(e.into());
         }
         let meta = dir.symlink_metadata()?;
         ensure!(meta.is_dir(), "invalid download cache directory");

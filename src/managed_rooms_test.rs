@@ -425,5 +425,70 @@ async fn approved_accounts_and_room_memberships_compose_over_http() -> Result<()
             .status(),
         StatusCode::FORBIDDEN
     );
+
+    // Drain the second pre-existing message before observing the shutdown event.
+    let second = events.next().await.expect("second replay")?;
+    assert_eq!(second.event, "group-message");
+
+    // Deletion requires the owner profile, live grant and the expected epoch.
+    use crate::room_admin::DeleteRoom;
+    let login: ap::Session = f
+        .login(&SigningKey::from_bytes(&[6; 32]))
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let grant = f.room_session(&owner, &login).await?;
+    let endpoint = "/v1/rooms/delete";
+    let delete = |p: &Profile, n, token: &str| DeleteRoom::new(p, n, token);
+    for (p, n, token, status) in [
+        (&bob, 1, &bob_again.token, StatusCode::FORBIDDEN),
+        (&bob, 1, &grant.token, StatusCode::UNAUTHORIZED),
+        (&owner, 0, &grant.token, StatusCode::CONFLICT),
+    ] {
+        assert_eq!(
+            f.post(endpoint, Some(token), &delete(p, n, token)?)
+                .await?
+                .status(),
+            status
+        );
+    }
+    f.post(
+        endpoint,
+        Some(&grant.token),
+        &delete(&owner, 1, &grant.token)?,
+    )
+    .await?
+    .error_for_status()?;
+    assert_eq!(
+        f.get("/v1/roster", &bob_again.token).await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(events.next().await.unwrap()?.event, "error");
+    drop(f);
+    let f = Fixture::start(&path).await?;
+    let login: ap::Session = f.login(&new).await?.error_for_status()?.json().await?;
+    let proof = f.room_proof(&bob, Some(&login.user_id)).await?;
+    assert_eq!(
+        f.post("/v1/session", Some(&login.token), &proof)
+            .await?
+            .status(),
+        StatusCode::GONE
+    );
+    let db = Connection::open(&path)?;
+    for table in [
+        "members",
+        "managed_room_accounts",
+        "room_epochs",
+        "messages",
+        "attachments",
+    ] {
+        let count: i64 = db.query_row(
+            &format!("SELECT count(*) FROM {table} WHERE room=?1"),
+            [owner.room()?],
+            |r| r.get(0),
+        )?;
+        assert_eq!(count, 0);
+    }
     Ok(())
 }

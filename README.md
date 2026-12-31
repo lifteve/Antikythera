@@ -90,6 +90,24 @@ Add `--log-stdout` to the relay and MCP adapter to see HTTP outcomes, room event
 
 The separate `serve-account` mode previews the account API only. Authentication key rotation requires the old key and keeps the user ID and conversation key. Managed mode does not migrate legacy profiles/databases or serve legacy DM routes.
 
+## Manage a group
+
+The first profile to register owns the room. Join before sharing the invitation. Use the full fingerprint from the member list for `MEMBER_ID`.
+
+```sh
+antikythera room members --profile alice.profile.json
+antikythera room remove --profile alice.profile.json --member "$MEMBER_ID"
+antikythera room rotate --profile alice.profile.json
+```
+
+Removing a member commits a fresh key for the remaining members. A separate rotation keeps the current membership. Both commands use the existing signed epoch and fail on a conflicting epoch update. Before the first rotation, all registered profiles in a legacy group are members. In managed groups, first use `epoch-rotate` with the intended members and keep using the correct `--account-slot`. Removed profiles remain registered candidates and count toward the 16-profile limit. Only an explicit admission restores access. Rotation cannot erase old keys or copies.
+
+To permanently delete a group, check its ID with `room members`, then run `antikythera room delete --profile alice.profile.json --confirm "$ROOM_ID"`. The relay removes membership, bindings, messages, key envelopes and attachment records. It retains the room ID to prevent reuse of the invitation. Do not open the database with an older relay. Account records and other rooms survive. This is logical deletion, not secure erasure of backups, clients or previously delivered data.
+
+Use a dedicated private bucket per relay database with DeleteObject permission. The deletion receipt counts queued transfers. The relay retries failed object deletions after 60 seconds and sweeps again after outstanding upload URLs expire. Keep the same storage configuration when restarting. Versioned objects, backups and very late writes may require a storage lifecycle policy.
+
+**MCP** exposes `room_members`, `room_remove` (member), `room_rotate` and `room_delete` (confirm) only with `--allow-room-admin`. This independently authorizes destructive operations on the configured room when using its owner profile. Protect the token and give it only to trusted operators. `--allow-send` alone grants no management access. Check room state before retrying a failed call.
+
 ## Direct messages and attachments
 
 - **Direct messages:** In legacy mode, a recipient shares a contact card and the sender verifies the recipient’s fingerprint through a trusted separate channel. The recipient approves the request before either side can start a conversation. See the [DM walkthrough in Japanese](README.ja.md#申請から1対1の会話を始める) and the [protocol notes](docs/protocol.md).
@@ -106,6 +124,8 @@ The [Lean model](formal/Antikythera.lean) checks the algebra of the invitation p
 cargo fmt --check
 cargo test --locked
 cargo build --locked
+cargo build --locked --features mcp
+node tests/room_management.mjs  # Node 22.13+
 python3 tests/cli_e2e.py
 python3 tests/group_text_e2e.py
 python3 tests/contact_e2e.py
@@ -119,8 +139,7 @@ The standard Rust test suite includes this check. No separate runtime is require
 
 The model explores one managed room, three identities and one publication, with
 fixed account approvals and no step limit. Session loss represents grant expiry
-or account key rotation. Six safety properties cover authorization and access to
-history. Two witnesses check that late joins and rejoining after removal are possible.
+or account key rotation. The model checks authorization, history access and permanent closure after deletion. It also exercises late joins, readmission and deletion after publication.
 
 Use the model for combinations of roles and membership changes. Keep HTTP checks
 for route enforcement and test token binding, persistence, SSE disconnects and

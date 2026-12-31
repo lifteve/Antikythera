@@ -124,6 +124,52 @@ pub async fn send(config: &Config, text: &str) -> Result<Value> {
     .await?
 }
 
+pub enum RoomAction {
+    Members,
+    Remove(String),
+    Rotate,
+    Delete(String),
+}
+
+pub async fn manage(config: &Config, action: RoomAction) -> Result<Value> {
+    ensure!(config.allow_room_admin, "room management disabled");
+    let mut cmd = command(config, "room");
+    match action {
+        RoomAction::Members => {
+            cmd.arg("members");
+        }
+        RoomAction::Rotate => {
+            cmd.arg("rotate");
+        }
+        RoomAction::Remove(member) => {
+            ensure!(is_hex_id(&member), "invalid member");
+            cmd.args(["remove", "--member", &member]);
+        }
+        RoomAction::Delete(confirm) => {
+            ensure!(confirm == config.room, "invalid room confirmation");
+            cmd.args(["delete", "--confirm", &confirm]);
+        }
+    }
+    let mut child = cmd.spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let mut buf = Vec::new();
+    timeout_at(
+        deadline,
+        child
+            .stdout
+            .take()
+            .context("missing output")?
+            .take(32769)
+            .read_to_end(&mut buf),
+    )
+    .await??;
+    ensure!(buf.len() <= 32768, "oversized room response");
+    finish(&mut child, deadline).await?;
+    let result: Value = serde_json::from_slice(&buf)?;
+    ensure!(result["room"].as_str() == Some(&config.room), "wrong room");
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,6 +183,7 @@ mod tests {
             account_slot: None,
             room: "01".repeat(32),
             allow_send: false,
+            allow_room_admin: false,
             digest: [0; 32],
         };
         let legacy = command(&config, "listen");
