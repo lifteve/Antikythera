@@ -135,7 +135,7 @@ pub(super) fn current_members(db: &Connection, g: &Grant) -> Web<Vec<Member>> {
         members
     })
 }
-fn editor_grant(db: &Connection, g: &Grant) -> Web<()> {
+pub(super) fn editor_grant(db: &Connection, g: &Grant) -> Web<()> {
     verify_account_link(db, g)?;
     let first: String = db
         .query_row(
@@ -263,6 +263,16 @@ async fn start(
         .map_err(db_err)?;
     require_active(&db, &g)?;
     app.0.objects.as_ref().ok_or_else(disabled)?;
+    if db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM object_cleanup WHERE id=?1)",
+            [&plan.id],
+            |r| r.get(0),
+        )
+        .map_err(db_err)?
+    {
+        return Err(missing());
+    }
     match record(&db, &g, &plan.id) {
         Ok(rec) => {
             uploader(&rec, &g)?;

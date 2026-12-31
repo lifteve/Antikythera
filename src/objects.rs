@@ -6,6 +6,7 @@ use sha2::Sha256;
 use std::{collections::BTreeMap, time::Duration};
 use time::{OffsetDateTime, macros::format_description};
 
+pub const LEASE_SECONDS: i64 = 300;
 #[derive(Clone)]
 pub struct Store {
     endpoint: Url,
@@ -112,7 +113,7 @@ impl Store {
             ("X-Amz-Algorithm", "AWS4-HMAC-SHA256".to_string()),
             ("X-Amz-Credential", format!("{}/{}", self.access, scope)),
             ("X-Amz-Date", ts.clone()),
-            ("X-Amz-Expires", "300".to_string()),
+            ("X-Amz-Expires", LEASE_SECONDS.to_string()),
             ("X-Amz-SignedHeaders", fields.clone()),
         ])
         .iter()
@@ -135,6 +136,21 @@ impl Store {
             url: format!("{url}?{query}&X-Amz-Signature={signature}"),
             headers,
         })
+    }
+    pub async fn delete(&self, plan: &Plan, index: usize) -> Result<()> {
+        let signed = self.signed("DELETE", plan, index, BTreeMap::new())?;
+        let response = self
+            .client
+            .delete(signed.url)
+            .timeout(Duration::from_secs(30))
+            .send()
+            .await
+            .map_err(|e| e.without_url())?;
+        ensure!(
+            response.status().is_success() || response.status() == StatusCode::NOT_FOUND,
+            "object deletion failed"
+        );
+        Ok(())
     }
     pub fn get(&self, plan: &Plan, index: usize) -> Result<SignedObject> {
         self.signed("GET", plan, index, BTreeMap::new())

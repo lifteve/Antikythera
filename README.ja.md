@@ -55,6 +55,24 @@ $A --relay "$V2" account rotate
 
 このモードはグループ専用です。既存のDMや旧DBの移行は含みません。
 
+## グループの管理
+
+最初に登録したプロフィールがオーナーです。招待を共有する前に参加してください。退出対象の `MEMBER_ID` には一覧に表示された指紋を省略せず指定します。
+
+```sh
+antikythera room members --profile alice.profile.json
+antikythera room remove --profile alice.profile.json --member "$MEMBER_ID"
+antikythera room rotate --profile alice.profile.json
+```
+
+退出と同時に残ったメンバーだけに新しい鍵を配ります。`rotate` はメンバーを変えずに更新します。鍵世代が競合した場合は一覧を確認し直してください。従来のグループでは初回更新前の登録者全員が参加中です。管理グループでは最初に `epoch-rotate` で参加者を選び、各操作に `--account-slot` を指定します。退出後も登録候補として16人の枠に残り、明示的に再承認されるまで参加できません。取得済みの鍵やコピーは取り消せません。
+
+完全なルーム ID を `room members` で確認し、削除する場合のみ `antikythera room delete --profile alice.profile.json --confirm "$ROOM_ID"` を実行します。リレーはメンバー、アカウントとの紐付け、メッセージ、鍵の配布情報、添付レコードを削除します。旧招待による再作成を防ぐためルーム ID を保持します。古いリレーで同じ DB を開かないでください。他のルームやアカウント、端末上の保存物、バックアップには影響しません。
+
+DB ごとに専用の非公開バケットを用意し、DeleteObject 権限を付与してください。削除結果の `attachments_queued` は削除待ちの添付件数です。削除失敗時は60秒後に再試行し、発行済みのアップロード URL の期限後に再度削除します。再起動時も同じストレージ設定を使ってください。過去バージョンや大幅に遅れた書き込みにはストレージ側の保持期限設定も必要です。
+
+MCP は `--allow-room-admin` を付けた場合のみ `room_members`、`room_remove`（member）、`room_rotate`、`room_delete`（confirm）を公開します。オーナーのプロフィールでは指定ルームの削除も可能になるため、トークンの共有先を信頼できる管理者に限定してください。`--allow-send` だけでは管理できません。失敗時は再実行前にルームの状態を確認してください。
+
 ## Agent接続
 
 [Agent Skill](skills/antikythera/SKILL.md)を対応Agentのプロジェクト用スキルディレクトリにコピーできます（Codexなら `.agents/skills/antikythera/`）。常駐や承認の自動化はしません。

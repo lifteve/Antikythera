@@ -7,6 +7,8 @@ mod file_cli;
 mod group_text;
 mod objects;
 mod protocol;
+mod room_admin;
+mod room_cli;
 mod server;
 
 use antikythera::{account::AccountClient, account_protocol::room_grant_transcript};
@@ -39,6 +41,15 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Inspect or administer a group room.
+    Room {
+        #[arg(long, global = true)]
+        profile: Option<PathBuf>,
+        #[arg(long, global = true)]
+        room: Option<String>,
+        #[command(subcommand)]
+        operation: room_cli::Operation,
+    },
     /// Manage a macOS Keychain identity against the separate v2 account relay.
     Account {
         #[arg(long, default_value = "default", global = true)]
@@ -582,6 +593,7 @@ async fn main() -> Result<()> {
             || matches!(
                 &cli.action,
                 Action::Join { .. }
+                    | Action::Room { .. }
                     | Action::Chat { .. }
                     | Action::Send { .. }
                     | Action::Listen { .. }
@@ -638,6 +650,14 @@ async fn main() -> Result<()> {
                 )
             })?;
             print_json(&serde_json::json!({"room":p.room()?,"member":p.id()?}))
+        }
+        Action::Room {
+            profile: path,
+            room,
+            operation,
+        } => {
+            let p = profile(&path.context("--profile is required")?)?;
+            room_cli::run(&room_relay()?, &p, room, operation).await
         }
         Action::Chat { profile: path } => chat::serve(room_relay()?, profile(&path)?).await,
         Action::Send {

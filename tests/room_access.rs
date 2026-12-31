@@ -9,6 +9,7 @@ const ALL: Members = 0b111;
 
 #[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
 struct Room {
+    deleted: bool,
     approved: Members,
     registered: Members,
     live: Members,
@@ -29,6 +30,7 @@ impl Room {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Action {
+    Delete(Members),
     Login(Members),
     Invalidate(Members),
     Rotate(Members, Members),
@@ -46,6 +48,7 @@ impl Model for Access {
         (0..=ALL)
             .filter(|set| set & OWNER != 0)
             .map(|approved| Room {
+                deleted: false,
                 approved,
                 registered: OWNER,
                 live: OWNER,
@@ -59,6 +62,7 @@ impl Model for Access {
     fn actions(&self, _: &Room, actions: &mut Vec<Action>) {
         for who in PEOPLE {
             actions.extend([
+                Action::Delete(who),
                 Action::Login(who),
                 Action::Invalidate(who),
                 Action::Publish(who),
@@ -68,8 +72,18 @@ impl Model for Access {
     }
 
     fn next_state(&self, state: &Room, action: Action) -> Option<Room> {
+        if state.deleted {
+            return None;
+        }
         let mut next = *state;
         match action {
+            Action::Delete(who) if who == OWNER && state.live & who != 0 => {
+                next.deleted = true;
+                next.live = 0;
+                next.registered = 0;
+                next.active = 0;
+                next.audience = 0;
+            }
             Action::Login(who) if state.approved & who != 0 => {
                 next.registered |= who;
                 next.live |= who;
@@ -95,6 +109,20 @@ impl Model for Access {
 
     fn properties(&self) -> Vec<Property<Self>> {
         vec![
+            Property::<Self>::always("only the live owner can delete", |m, s| {
+                PEOPLE.into_iter().all(|who| {
+                    m.next_state(s, Action::Delete(who))
+                        .is_none_or(|next| who == OWNER && s.live & OWNER != 0 && next.deleted)
+                })
+            }),
+            Property::<Self>::always("deleted rooms stay closed", |m, s| {
+                !s.deleted
+                    || (s.registered | s.live | s.active | s.audience == 0
+                        && m.next_states(s).is_empty())
+            }),
+            Property::<Self>::sometimes("a populated room can be deleted", |m, s| {
+                s.audience != 0 && m.next_state(s, Action::Delete(OWNER)).is_some()
+            }),
             Property::<Self>::always("only approved profiles register", |_, s| {
                 s.registered & !s.approved == 0 && (s.live | s.active) & !s.registered == 0
             }),
@@ -125,7 +153,7 @@ impl Model for Access {
                     && (s.audience == 0
                         || m.next_states(s)
                             .iter()
-                            .all(|next| next.audience == s.audience))
+                            .all(|next| next.deleted || next.audience == s.audience))
             }),
             Property::<Self>::always("invalidation cuts off data access", |m, s| {
                 PEOPLE.into_iter().all(|who| {

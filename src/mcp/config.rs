@@ -30,9 +30,12 @@ pub struct Args {
     /// Private file containing a 32-byte random token as lowercase hex.
     #[arg(long)]
     pub token_file: PathBuf,
-    /// Opt in to exposing the send tool; read-only unless specified.
+    /// Opt in to exposing the send tool independently of room management.
     #[arg(long)]
     pub allow_send: bool,
+    /// Expose member listing, removal, key rotation and permanent group deletion.
+    #[arg(long)]
+    pub allow_room_admin: bool,
     /// Trace MCP requests and tool outcomes to stdout without logging arguments or results.
     #[arg(long)]
     pub log_stdout: bool,
@@ -45,6 +48,7 @@ pub struct Config {
     pub account_slot: Option<String>,
     pub room: String,
     pub allow_send: bool,
+    pub allow_room_admin: bool,
     pub(super) digest: [u8; 32],
 }
 
@@ -103,6 +107,7 @@ impl Config {
             account_slot: args.account_slot,
             room: args.room,
             allow_send: args.allow_send,
+            allow_room_admin: args.allow_room_admin,
             digest: Sha256::digest(value.as_bytes()).into(),
         })
     }
